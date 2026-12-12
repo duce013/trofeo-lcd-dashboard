@@ -37,7 +37,11 @@ PRESETS = {
 WIN, SIDE, CARD, BORDER = "#070c10", "#0a1217", "#0e171d", "#16303a"
 FG, DIM, ACC, ACC_DARK, HOVER = "#e8f8fb", "#6f8c95", "#2ee6f2", "#0d3a40", "#13262e"
 PAGES = [("layout", "Layout", "▤"), ("media", "Video", "▶"), ("colors", "Colors", "◐"),
-         ("devices", "Devices", "▣"), ("notes", "Notes", "✎")]
+         ("devices", "Devices", "▣"), ("notes", "Notes", "✎"), ("lighting", "Lighting", "✦")]
+RGB_TYPES = {"MOTHERBOARD": "Motherboard", "GPU": "Graphics card", "DRAM": "Memory", "COOLER": "Cooler",
+             "LEDSTRIP": "LED strip", "KEYBOARD": "Keyboard", "MOUSE": "Mouse", "HEADSET": "Headset"}
+QUICK_MODES = {"rainbow": ("Rainbow", "Rainbow Wave", "Spectrum Cycle", "Color Wave", "Wave"),
+               "static": ("Static", "Direct", "Custom"), "off": ("Off",)}
 
 
 import small_screen  # noqa: E402  (panel types, and panels.json with what is plugged in)
@@ -431,6 +435,166 @@ class Settings:
         cfg["title"] = self.title.get()
         cfg["items"] = [ln for ln in self.notes.get("1.0", "end").splitlines() if ln.strip()]
         return cfg
+
+    # ── lighting (OpenRGB) ──────────────────────────────────────────
+    def page_lighting(self, p):
+        self.header(p, "Lighting", "ARGB on every device OpenRGB finds — motherboard headers, GPU, RAM…")
+        self.rgb_area = p
+        self.rgb_status = ctk.CTkLabel(p, text="Connecting to OpenRGB…", font=font(13), text_color=DIM)
+        self.rgb_status.pack(anchor="w", pady=(0, 10))
+        self._rgb_result = None
+        threading.Thread(target=self._rgb_connect, daemon=True).start()
+        self._rgb_poll()
+
+    def _rgb_connect(self):
+        """Worker thread: only stores its result; Tk is touched from the main thread (_rgb_poll)."""
+        import rgb
+        try:
+            r = rgb.Rgb("TrofeoLCD-settings")
+            self._rgb_result = ("ok", r, r.describe())
+        except Exception as e:
+            msg = ("OpenRGB isn't running with its server yet. It starts automatically together with the LCD "
+                   "screens (TrofeoLCD background task). Install OpenRGB from openrgb.org if you don't have it."
+                   if not rgb.openrgb_exe() or not rgb.server_up() else f"OpenRGB error: {e}")
+            self._rgb_result = ("error", msg, None)
+
+    def _rgb_poll(self):
+        res = self._rgb_result
+        if res is None:
+            self.root.after(150, self._rgb_poll)
+        elif res[0] == "ok":
+            self._rgb_build(res[1], res[2])
+        else:
+            self.rgb_status.configure(text=res[1], wraplength=640, justify="left")
+
+    def _rgb_build(self, r, devs):
+        import rgb
+        self.rgb, self.rgb_data = r, rgb.load()
+        self.rgb_data.setdefault("devices", {})
+        self.rgb_status.configure(text=f"{len(devs)} device(s) found by OpenRGB · changes apply live and are kept after a restart")
+        allc = self.card(self.rgb_area, "All devices")
+        row = ctk.CTkFrame(allc, fg_color="transparent")
+        row.pack(fill="x", padx=20, pady=(0, 16))
+        self.rgb_all = tk.StringVar(value=self.colors.get("accent", "#2ee6f2"))
+        sw = ctk.CTkButton(row, text="", width=40, height=36, corner_radius=18, border_width=2, border_color=BORDER,
+                           fg_color=self.rgb_all.get(), hover_color=self.rgb_all.get())
+        sw.configure(command=lambda: self._pick_into(self.rgb_all, sw))
+        sw.pack(side="left")
+        for label, kind in (("Apply color", "static"), ("Match LCD accent", "accent"), ("Rainbow", "rainbow"), ("All off", "off")):
+            ctk.CTkButton(row, text=label, height=36, corner_radius=10, font=font(13),
+                          fg_color=ACC if kind == "static" else "#13232a", text_color="#031014" if kind == "static" else FG,
+                          hover_color=ACC_DARK, command=lambda k=kind, s=sw: self._rgb_all_do(k, s)).pack(side="left", padx=(10, 0))
+        self.rgb_cards = {}
+        for d in devs:
+            self._rgb_device_card(d)
+
+    def _pick_into(self, var, button):
+        c = colorchooser.askcolor(color=var.get(), title="Color")[1]
+        if c:
+            var.set(c)
+            button.configure(fg_color=c, hover_color=c)
+
+    def _rgb_device_card(self, d):
+        import rgb
+        saved = self.rgb_data["devices"].get(d["key"], {})
+        c = self.card(self.rgb_area, f"{RGB_TYPES.get(d['type'], d['type'].title())} · {d['leds']} LEDs")
+        ctk.CTkLabel(c, text=d["name"], font=font(15, "bold"), text_color=FG).pack(anchor="w", padx=20)
+        top = ctk.CTkFrame(c, fg_color="transparent")
+        top.pack(fill="x", padx=20, pady=(8, 4))
+        ui = {"mode": tk.StringVar(value=saved.get("mode") or d["active"]),
+              "color": tk.StringVar(value=saved.get("color") or "#2ee6f2"),
+              "speed": tk.IntVar(value=int(saved.get("speed", 50))),
+              "brightness": tk.IntVar(value=int(saved.get("brightness", 100))),
+              "zones": {}, "sizes": {}}
+        ctk.CTkOptionMenu(top, values=d["modes"], variable=ui["mode"], width=180, font=font(13),
+                          fg_color="#0b1419", button_color=ACC_DARK, button_hover_color=HOVER,
+                          dropdown_fg_color=CARD, command=lambda _v, k=d["key"]: self._rgb_refresh(k)).pack(side="left")
+        sw = ctk.CTkButton(top, text="", width=40, height=32, corner_radius=16, border_width=2, border_color=BORDER,
+                           fg_color=ui["color"].get(), hover_color=ui["color"].get())
+        sw.configure(command=lambda: self._pick_into(ui["color"], sw))
+        sw.pack(side="left", padx=12)
+        ctk.CTkButton(top, text="Apply", width=90, height=32, corner_radius=10, font=font(13, "bold"), fg_color=ACC,
+                      hover_color="#22c4cf", text_color="#031014",
+                      command=lambda k=d["key"]: self._rgb_apply(k)).pack(side="right")
+        ui["sliders"] = ctk.CTkFrame(c, fg_color="transparent", height=4)  # empty CTkFrames default to 200 px
+        ui["sliders"].pack(fill="x", padx=8)
+        if len(d["zones"]) > 1:
+            zc = ctk.CTkFrame(c, fg_color="#0b1419", corner_radius=10)
+            zc.pack(fill="x", padx=20, pady=(6, 16))
+            ctk.CTkLabel(zc, text="ZONES — own color per zone; LED count for ARGB headers",
+                         font=font(10, "bold", num=True), text_color=ACC).pack(anchor="w", padx=12, pady=(8, 2))
+            for z in d["zones"]:
+                zr = ctk.CTkFrame(zc, fg_color="transparent")
+                zr.pack(fill="x", padx=12, pady=3)
+                zv = tk.StringVar(value=(saved.get("zones") or {}).get(z["name"], ""))
+                zsw = ctk.CTkButton(zr, text="" if zv.get() else "—", width=30, height=26, corner_radius=13,
+                                    border_width=2, border_color=BORDER, fg_color=zv.get() or "#0b1419",
+                                    hover_color=zv.get() or HOVER, text_color=DIM)
+                zsw.configure(command=lambda v=zv, b=zsw: (self._pick_into(v, b), b.configure(text="")))
+                zsw.pack(side="left")
+                ctk.CTkLabel(zr, text=f"{z['name']}", font=font(13), text_color=FG).pack(side="left", padx=10)
+                ui["zones"][z["name"]] = zv
+                if "addressable" in z["name"].lower():
+                    nv = tk.StringVar(value=str((saved.get("sizes") or {}).get(z["name"], z["leds"])))
+                    ctk.CTkLabel(zr, text="LEDs", font=font(12), text_color=DIM).pack(side="right")
+                    ctk.CTkEntry(zr, textvariable=nv, width=60, height=26, font=font(12), fg_color=CARD,
+                                 border_color=BORDER).pack(side="right", padx=6)
+                    ui["sizes"][z["name"]] = nv
+            ctk.CTkFrame(zc, height=6, fg_color="transparent").pack()
+        self.rgb_cards[d["key"]] = ui
+        self._rgb_refresh(d["key"])
+
+    def _rgb_refresh(self, key):
+        """Show speed / brightness sliders only for what the chosen mode supports."""
+        import rgb
+        ui = self.rgb_cards[key]
+        for w in ui["sliders"].winfo_children():
+            w.destroy()
+        m = self.rgb.mode(key, ui["mode"].get())
+        info = rgb.mode_info(m) if m else {}
+        for name, label in (("speed", "Speed"), ("brightness", "Brightness")):
+            if info.get(name):
+                self.slider_row(ui["sliders"], f"{label} (%)", ui[name], 0, 100, 20)
+
+    def _rgb_cfg(self, key):
+        ui = self.rgb_cards[key]
+        sizes = {}
+        for z, v in ui["sizes"].items():
+            if v.get().strip().isdigit():
+                sizes[z] = int(v.get())
+        return {"mode": ui["mode"].get(), "color": ui["color"].get(), "speed": ui["speed"].get(),
+                "brightness": ui["brightness"].get(), "sizes": sizes,
+                "zones": {z: v.get() for z, v in ui["zones"].items() if v.get()}}
+
+    def _rgb_apply(self, key, cfg=None):
+        import rgb
+        cfg = cfg or self._rgb_cfg(key)
+        try:
+            self.rgb.apply(key, cfg)
+            self.rgb_data["devices"][key] = cfg
+            rgb.save(self.rgb_data)
+            self.flash(f"✓ Lighting applied\n{key.split('#')[0][:28]}")
+        except Exception as e:
+            messagebox.showerror("Lighting", f"{type(e).__name__}: {e}")
+
+    def _rgb_all_do(self, kind, swatch):
+        if kind == "accent":
+            self.rgb_all.set(self.colors.get("accent", "#2ee6f2"))
+            swatch.configure(fg_color=self.rgb_all.get(), hover_color=self.rgb_all.get())
+            kind = "static"
+        for key, ui in self.rgb_cards.items():
+            modes = [m.name for m in self.rgb.devices[__import__("rgb").device_keys(self.rgb.devices).index(key)].modes]
+            pick = next((m for m in QUICK_MODES[kind] if m in modes), None)
+            if not pick:
+                continue
+            ui["mode"].set(pick)
+            if kind == "static":
+                ui["color"].set(self.rgb_all.get())
+                for zv in ui["zones"].values():
+                    zv.set("")
+            self._rgb_refresh(key)
+            self._rgb_apply(key)
+        self.flash(f"✓ {kind.title()} on all devices")
 
     # ── orientation ─────────────────────────────────────────────────
     @staticmethod

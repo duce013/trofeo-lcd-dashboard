@@ -1,0 +1,217 @@
+"""ARGB lighting through OpenRGB's SDK server (127.0.0.1:6742).
+
+OpenRGB detects the hardware (motherboard ARGB headers, GPU, RAM, ...); this module keeps its
+server running, lists devices, applies colors/modes, and remembers the setup in rgb.json so the
+logon task can put it back after a reboot.
+"""
+from __future__ import annotations
+
+import json
+import os
+import socket
+import subprocess
+import threading
+import time
+
+DATA_DIR = os.path.join(os.environ.get("LOCALAPPDATA", "."), "TrofeoLCD")
+RGB_PATH = os.path.join(DATA_DIR, "rgb.json")
+HOST, PORT = "127.0.0.1", 6742
+OPENRGB_CANDIDATES = [os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "OpenRGB", "OpenRGB.exe"),
+                      os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "OpenRGB", "OpenRGB.exe"),
+                      os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "OpenRGB", "OpenRGB.exe")]
+NO_WINDOW = 0x08000000
+MAX_ZONE_LEDS = 300  # OpenRGB's lib doesn't expose each header's limit; it rejects too-large sizes itself
+
+
+def openrgb_exe() -> str | None:
+    return next((p for p in OPENRGB_CANDIDATES if os.path.isfile(p)), None)
+
+
+def server_up(timeout=0.5) -> bool:
+    try:
+        with socket.create_connection((HOST, PORT), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def ensure_server(wait_s=60) -> bool:
+    """Make sure OpenRGB runs with its SDK server; restarts it hidden if it runs without one.
+    Needs admin (OpenRGB's manifest asks for it), which the logon task has."""
+    if server_up():
+        return True
+    exe = openrgb_exe()
+    if not exe:
+        return False
+    subprocess.run(["taskkill", "/IM", "OpenRGB.exe", "/F"], capture_output=True, creationflags=NO_WINDOW)
+    time.sleep(1.5)
+    subprocess.Popen([exe, "--server", "--startminimized"], creationflags=NO_WINDOW)
+    end = time.time() + wait_s
+    while time.time() < end:
+        if server_up():
+            time.sleep(3)  # let it finish detecting devices
+            return True
+        time.sleep(1)
+    return False
+
+
+def hex_to_rgb(h: str):
+    from openrgb.utils import RGBColor
+    h = h.lstrip("#")
+    return RGBColor(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+
+
+def load() -> dict:
+    try:
+        with open(RGB_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def save(data: dict):
+    os.makedirs(DATA_DIR, exist_ok=True)
+    tmp = RGB_PATH + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+    os.replace(tmp, RGB_PATH)
+
+
+def device_keys(devices) -> list[str]:
+    """Stable keys; identical devices (two RAM sticks) get #0, #1 in OpenRGB order."""
+    seen, keys = {}, []
+    for d in devices:
+        n = seen.get(d.name, 0)
+        seen[d.name] = n + 1
+        keys.append(f"{d.name}#{n}")
+    return keys
+
+
+def mode_info(mode) -> dict:
+    """What a mode lets you set. Ranges keep OpenRGB's order: (slowest, fastest) / (dimmest, brightest);
+    some boards count speed downwards (ASRock: 255 -> 0)."""
+    def rng(lo, hi):
+        a, b = getattr(mode, lo, None), getattr(mode, hi, None)
+        return (a, b) if a is not None and b is not None and a != b else None
+    cm = getattr(getattr(mode, "color_mode", None), "name", "")
+    return {"speed": rng("speed_min", "speed_max"), "brightness": rng("brightness_min", "brightness_max"),
+            "per_led": cm == "PER_LED", "mode_colors": cm == "MODE_SPECIFIC",
+            "colors": cm in ("PER_LED", "MODE_SPECIFIC"), "n_colors": getattr(mode, "colors_min", None) or 1}
+
+
+def scale(pct, rng):
+    """0-100 % from the settings window -> the device's own value for that mode."""
+    lo, hi = rng
+    return round(lo + (hi - lo) * max(0, min(100, float(pct))) / 100)
+
+
+class Rgb:
+    """A connection to OpenRGB; calls raise if it went away."""
+
+    def __init__(self, name="TrofeoLCD"):
+        from openrgb import OpenRGBClient
+        self.client = OpenRGBClient(HOST, PORT, name)
+
+    @property
+    def devices(self):
+        return self.client.devices
+
+    def describe(self) -> list[dict]:
+        out = []
+        for key, d in zip(device_keys(self.devices), self.devices):
+            out.append({"key": key, "name": d.name, "type": d.type.name, "leds": len(d.leds),
+                        "active": d.modes[d.active_mode].name if d.modes else "",
+                        "modes": [m.name for m in d.modes],
+                        "zones": [{"name": z.name, "leds": len(z.leds), "type": z.type.name,
+                                   "min": getattr(z, "leds_min", None), "max": getattr(z, "leds_max", None)}
+                                  for z in d.zones]})
+        return out
+
+    def mode(self, key: str, name: str):
+        d = self.devices[device_keys(self.devices).index(key)]
+        return next((m for m in d.modes if m.name == name), None)
+
+    def apply(self, key: str, cfg: dict):
+        """cfg: {mode, color, zones: {zone: color}, speed, brightness, sizes: {zone: leds}}."""
+        d = self.devices[device_keys(self.devices).index(key)]
+        for z in d.zones:  # addressable headers: tell OpenRGB how many LEDs are really connected
+            n = (cfg.get("sizes") or {}).get(z.name)
+            if n and 1 <= int(n) <= MAX_ZONE_LEDS and int(n) != len(z.leds):
+                z.resize(int(n))
+        mode = next((m for m in d.modes if m.name == (cfg.get("mode") or "Static")), None)
+        if mode is None:
+            return
+        info = mode_info(mode)
+        if cfg.get("speed") is not None and info["speed"]:
+            mode.speed = scale(cfg["speed"], info["speed"])
+        if cfg.get("brightness") is not None and info["brightness"]:
+            mode.brightness = scale(cfg["brightness"], info["brightness"])
+        if cfg.get("color") and info["mode_colors"]:
+            mode.colors = [hex_to_rgb(cfg["color"])] * max(1, info["n_colors"])
+        d.set_mode(mode)
+        if not cfg.get("color") or not info["per_led"]:
+            return
+        zones = cfg.get("zones") or {}
+        for z in d.zones:  # per-zone colors when set, else the device color everywhere
+            z.set_color(hex_to_rgb(zones.get(z.name) or cfg["color"]))
+
+    def apply_all(self, data: dict) -> int:
+        keys, n = device_keys(self.devices), 0
+        for key, cfg in (data.get("devices") or {}).items():
+            if key in keys:  # a device that isn't connected now is skipped, its settings kept
+                self.apply(key, cfg)
+                n += 1
+        return n
+
+    def close(self):
+        try:
+            self.client.disconnect()
+        except Exception:
+            pass
+
+
+def keeper(stop: threading.Event, log=print):
+    """Logon task thread: keep OpenRGB's server up and re-apply rgb.json whenever it changes."""
+    applied_mtime, announced = None, False
+    while not stop.is_set():
+        if not os.path.isfile(RGB_PATH):
+            stop.wait(5)
+            continue
+        if not ensure_server():
+            if not announced:
+                log("[rgb] OpenRGB not found or its server did not start")
+                announced = True
+            stop.wait(30)
+            continue
+        mtime = os.path.getmtime(RGB_PATH)
+        if mtime != applied_mtime:
+            try:
+                r = Rgb("TrofeoLCD-keeper")
+                n = r.apply_all(load())
+                r.close()
+                applied_mtime, announced = mtime, False
+                log(f"[rgb] applied lighting to {n} device(s)")
+            except Exception as e:
+                log(f"[rgb] apply failed: {type(e).__name__}: {e}")
+                stop.wait(10)
+        stop.wait(2)
+
+
+def start(log=print) -> threading.Event:
+    stop = threading.Event()
+    threading.Thread(target=keeper, args=(stop, log), daemon=True, name="rgb").start()
+    return stop
+
+
+if __name__ == "__main__":
+    assert device_keys([type("D", (), {"name": "RAM"})(), type("D", (), {"name": "RAM"})(),
+                        type("D", (), {"name": "GPU"})()]) == ["RAM#0", "RAM#1", "GPU#0"]
+    print("server up:", server_up(), "| exe:", openrgb_exe())
+    r = Rgb("TrofeoLCD-test")
+    for dev in r.describe():
+        print(dev["key"], dev["type"], dev["leds"], "|", ", ".join(f"{z['name']}({z['leds']} {z['min']}-{z['max']})" for z in dev["zones"]))
+    for key, name in (("Corsair Vengeance RGB DDR5#0", "Color Pulse"), ("ASRock B760M PG Riptide#0", "Breathing")):
+        m = r.mode(key, name)
+        print(key, name, "->", mode_info(m) if m else "n/a")
+    r.close()

@@ -184,6 +184,8 @@ def run():
     extended_display.setup_log()
     import small_screen
     small_screen.start()  # every known panel type; each one waits quietly until it is plugged in
+    import rgb
+    rgb.start()  # ARGB: keeps OpenRGB's SDK server up and re-applies rgb.json (needs admin, which we have)
     threading.Event().wait()  # the panel threads do the work; keep the process alive
 
 
@@ -197,6 +199,7 @@ def selftest():
         ("tk", lambda: __import__("tkinter").TkVersion),
         ("5.5in", lambda: (__import__("small_screen") and __import__("bulk_lcd").BulkLcd.present())),
         ("3.5in", lambda: __import__("turing_lcd").find_port()),
+        ("rgb", lambda: (__import__("openrgb") and __import__("rgb").server_up(), __import__("rgb").openrgb_exe())),
         ("video", lambda: (lambda m, c: (c["media"]["path"], m.cv2.VideoCapture(c["media"]["path"]).read()[0]))(
             __import__("media"), __import__("lcd_dashboard").load_custom())),
         ("hw", lambda: (__import__("hw_info").snapshot(), __import__("time").sleep(6),
