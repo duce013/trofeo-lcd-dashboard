@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 import threading
-import winreg
 
 APP = "TrofeoLCD"
 INSTALL_DIR = os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), APP)
@@ -113,14 +112,6 @@ def settings():
     settings_ui.main()
 
 
-def set_monitor_modes():
-    key = r"SOFTWARE\Microsoft\Windows NT\CurrentVersion\WUDF\Services\usbmmIdd\Parameters\Monitors"
-    with winreg.CreateKeyEx(winreg.HKEY_LOCAL_MACHINE, key, 0, winreg.KEY_SET_VALUE) as k:
-        winreg.SetValueEx(k, "", 0, winreg.REG_SZ, "1920,462")
-        for name, val in (("0", "1920,462"), ("1", "1920,480"), ("2", "1920,1080")):
-            winreg.SetValueEx(k, name, 0, winreg.REG_SZ, val)
-
-
 def install():
     log("install: begin")
     kill_other_copies()
@@ -134,13 +125,8 @@ def install():
                 if attempt == 9:
                     raise
                 __import__("time").sleep(1)
-    for name in ("License.txt",):  # Amyuni license must travel with the driver
-        shutil.copy2(os.path.join(VDD, name), os.path.join(INSTALL_DIR, "usbmmidd-" + name))
-    # each "install" adds another device node, so only install the driver once per PC
-    present = "USB Mobile Monitor" in run_quiet(["pnputil", "/enum-devices", "/class", "Display"]).stdout
-    r = run_quiet(["cmd", "/c", "echo", "driver already installed"]) if present else \
-        run_quiet([os.path.join(VDD, "deviceinstaller64.exe"), "install", "usbmmIdd.inf", "usbmmidd"], cwd=VDD)
-    set_monitor_modes()
+    # Since v1.4 every panel is driven directly; the old virtual monitor is no longer used.
+    removed = remove_virtual_display()
     t = run_quiet(["schtasks", "/Create", "/F", "/TN", TASK, "/SC", "ONLOGON", "/RL", "HIGHEST",
                    "/TR", f'"{EXE}" --run'])
     if t.returncode != 0:
@@ -151,13 +137,26 @@ def install():
         with open(CFG, "w", encoding="utf-8") as f:
             json.dump({"dashboard": True}, f, indent=2)
     make_shortcuts()
-    msg("Installed. The LCD now works as an extra monitor and starts with Windows.\n"
-        "Settings: the TrofeoLCD shortcut on the desktop / Start menu.\n\n"
-        f"Driver installer said:\n{(r.stdout or r.stderr).strip()[:300]}\n\n"
-        f"Uninstall: {EXE} --uninstall")
+    msg("Installed. Your LCD screens are detected automatically and start with Windows.\n"
+        "Settings: the TrofeoLCD shortcut on the desktop / Start menu.\n"
+        + ("\nThe old virtual monitor was removed — Windows no longer sees an extra screen.\n" if removed else "")
+        + f"\nUninstall: {EXE} --uninstall")
     subprocess.Popen([EXE, "--run"], creationflags=NO_WINDOW)
     # open settings from the installed copy and exit, so the downloaded exe isn't kept locked
     subprocess.Popen([EXE, "--settings"], creationflags=NO_WINDOW)
+
+
+def remove_virtual_display() -> bool:
+    """Take out the usbmmidd virtual monitor that versions before 1.4 installed. True if one was there."""
+    if "USB Mobile Monitor" not in run_quiet(["pnputil", "/enum-devices", "/class", "Display"]).stdout:
+        return False
+    di = os.path.join(VDD, "deviceinstaller64.exe")
+    for _ in range(4):  # each enableidd 0 removes one monitor; older versions could leave several
+        run_quiet([di, "enableidd", "0"], cwd=VDD)
+    for args in (["stop", "usbmmidd"], ["remove", "usbmmidd"]):
+        run_quiet([di, *args], cwd=VDD)
+    log("removed the usbmmidd virtual display")
+    return True
 
 
 def uninstall():
@@ -167,9 +166,7 @@ def uninstall():
     for lnk in SHORTCUTS:
         if os.path.exists(lnk):
             os.remove(lnk)
-    di = os.path.join(VDD, "deviceinstaller64.exe")
-    for args in (["enableidd", "0"], ["stop", "usbmmidd"], ["remove", "usbmmidd"]):
-        run_quiet([di, *args], cwd=VDD)
+    remove_virtual_display()
     # the running exe may live in INSTALL_DIR, so delete it after we exit
     subprocess.Popen(f'cmd /c timeout /t 3 >nul & rmdir /s /q "{INSTALL_DIR}"', shell=True,
                      creationflags=NO_WINDOW)
@@ -183,26 +180,11 @@ def run():
             ctypes.windll.kernel32.GetLastError() == 183:
         return  # already running
     kill(TRCC_PROCS)
-    import extended_display
-    mirror = threading.Thread(target=extended_display.main, daemon=True)
-    mirror.start()
+    import extended_display  # only for its log file setup (stdout/stderr -> mirror.log)
+    extended_display.setup_log()
     import small_screen
-    small_screen.start()  # 5.5" USB + 3.5" Turing panels, if plugged in; each waits quietly otherwise
-    if not load_cfg().get("dashboard", True):
-        mirror.join()
-        return
-    import tkinter as tk
-    import lcd_dashboard
-    ctypes.windll.shcore.SetProcessDpiAwareness(2)
-    mon = None
-    while mon is None:  # the virtual display may take a few seconds to appear
-        mon = lcd_dashboard.find_panel()
-        if mon is None:
-            mirror.join(3)
-    root = tk.Tk()
-    lcd_dashboard.Dashboard(root, mon)
-    root.mainloop()
-    mirror.join()  # Esc closes the dashboard; the mirror keeps the LCD running
+    small_screen.start()  # every known panel type; each one waits quietly until it is plugged in
+    threading.Event().wait()  # the panel threads do the work; keep the process alive
 
 
 def selftest():
@@ -211,7 +193,6 @@ def selftest():
     for name, check in (
         ("libusb", lambda: __import__("trofeo").get_backend()),
         ("device", lambda: __import__("trofeo").find_device()),
-        ("display", lambda: __import__("lcd_dashboard").find_panel()),
         ("claude", lambda: __import__("claude_info").snapshot()),
         ("tk", lambda: __import__("tkinter").TkVersion),
         ("5.5in", lambda: (__import__("small_screen") and __import__("bulk_lcd").BulkLcd.present())),

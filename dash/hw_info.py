@@ -87,18 +87,45 @@ def _loop():
     except Exception as e:
         _err = f"LHM: {e}"
         return
+    global _metrics
     while True:
-        snap = []
+        snap, metrics = [], {}
         for hw in c.Hardware:
             try:
                 for h in _walk(hw):
-                    rows = summarize(str(h.HardwareType), h.Name, list(h.Sensors))
+                    kind, sensors = str(h.HardwareType), list(h.Sensors)
+                    rows = summarize(kind, h.Name, sensors)
                     if rows:
                         snap.append((h.Name, rows))
+                    metrics.update(numbers(kind, sensors, metrics))
             except Exception:
                 continue
-        _snap = snap
+        _snap, _metrics = snap, metrics
         time.sleep(REFRESH_S)
+
+
+_metrics: dict = {}
+
+
+def numbers(kind: str, sensors, have: dict) -> dict:
+    """cpu_load/cpu_temp/gpu_load/gpu_temp as floats, for the history graphs (first GPU wins)."""
+    out = {}
+    if kind == "Cpu":
+        for key, s in (("cpu_load", _pick(sensors, "Load", ["CPU Total"])),
+                       ("cpu_temp", _pick(sensors, "Temperature", ["Core (Tctl/Tdie)", "CPU Package", "Core Average", "Core (Tctl)"]))):
+            if s is not None:
+                out[key] = float(s.Value)
+    elif kind.startswith("Gpu") and "gpu_load" not in have:
+        for key, s in (("gpu_load", _pick(sensors, "Load", ["GPU Core"])),
+                       ("gpu_temp", _pick(sensors, "Temperature", ["GPU Core"]))):
+            if s is not None:
+                out[key] = float(s.Value)
+    return out
+
+
+def metrics() -> dict:
+    snapshot()  # make sure the reader thread runs
+    return dict(_metrics)
 
 
 def snapshot():

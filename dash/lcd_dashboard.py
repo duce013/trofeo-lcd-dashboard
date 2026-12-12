@@ -18,7 +18,9 @@ import psutil
 
 import claude_info
 import hw_info
+import icons
 import media
+import stats
 
 REFRESH_MS = 2000
 PROC_EVERY_S = 6
@@ -33,11 +35,13 @@ MARGIN = 12
 DEFAULT_THEME = {"bg": "#03070a", "card": "#071015", "fg": "#eafcff", "dim": "#6b8a93",
                  "accent": "#2ee6f2", "edge": "#12434b", "track": "#0e232a",
                  "warn": "#ffb547", "bad": "#ff3b5c"}
-SECTIONS = ["ram", "hw", "media", "claude", "notes"]
-DEFAULTS = {"order": SECTIONS, "show": {"ram": True, "hw": True, "media": True, "claude": False, "notes": False},
+SECTIONS = ["clock", "ram", "hw", "graphs", "net", "disks", "media", "claude", "notes"]
+DEFAULTS = {"order": SECTIONS,
+            "show": {"clock": True, "ram": True, "hw": True, "graphs": False, "net": True, "disks": False,
+                     "media": True, "claude": False, "notes": False},
             "processes": 8, "hidden_devices": [], "media": {"path": "", "fit": "cover"},
             "theme": DEFAULT_THEME, "title": "", "items": [], "notes_height": 300,
-            "orientation": "auto"}
+            "orientation": "auto", "city": ""}
 # The 5.5" USB panel (960x540) has its own settings file; it draws as an image, not a window.
 SMALL_PATH = os.path.join(DATA_DIR, "custom_small.json")
 SMALL_DEFAULTS = {"processes": 5, "orientation": "landscape", "flip": False}
@@ -79,7 +83,11 @@ def load_custom(path: str | None = None) -> dict:
     for k in SECTIONS:  # older files used show_ram / show_hw / show_claude
         if f"show_{k}" in user:
             cfg["show"][k] = bool(user[f"show_{k}"])
-    cfg["order"] = [s for s in cfg["order"] if s in SECTIONS] + [s for s in SECTIONS if s not in cfg["order"]]
+    order = [s for s in cfg["order"] if s in SECTIONS]
+    for i, s in enumerate(SECTIONS):  # sections added in a newer version go to their default spot
+        if s not in order:
+            order.insert(min(i, len(order)), s)
+    cfg["order"] = order
     return cfg
 
 
@@ -184,17 +192,34 @@ class Dashboard:
             self.c.create_rectangle(x0, y, end, y + h, fill=color, width=0)
             self.c.create_rectangle(end - 3, y - 2, end, y + h + 2, fill=self.t["fg"], width=0)  # LED-like tip
 
-    def card(self, box, title=""):
-        """Chamfered panel echoing the angular fan frames, with accent corner ticks."""
+    def card(self, box, title="", icon=None):
+        """Chamfered panel echoing the angular fan frames, with accent corner ticks and a line icon."""
         x0, y0, x1, y1 = box
         c, a = CHAMFER, self.t["accent"]
         pts = [x0 + c, y0, x1, y0, x1, y1 - c, x1 - c, y1, x0, y1, x0, y0 + c]
         self.c.create_polygon(pts, fill=self.t["card"], outline=self.t["edge"], width=1)
         self.c.create_line(x0, y0 + c + 28, x0, y0 + c, x0 + c, y0, x0 + c + 28, y0, fill=a, width=2)
         self.c.create_line(x1, y1 - c - 28, x1, y1 - c, x1 - c, y1, x1 - c - 28, y1, fill=a, width=2)
-        if title:
+        if title and icon:
+            icons.draw(self.c, icon, x0 + 16, y0 + 18, 22, a)
+            self.text(x0 + 48, y0 + 18, title, 15, weight="bold")
+        elif title:
             self.c.create_rectangle(x0 + 16, y0 + 22, x0 + 20, y0 + 40, fill=a, width=0)
             self.text(x0 + 30, y0 + 18, title, 15, weight="bold")
+
+    def spark(self, x0, y0, x1, y1, values, vmax, color):
+        """Line graph of the last values, newest on the right, with a faint baseline."""
+        self.c.create_line(x0, y1, x1, y1, fill=self.t["edge"], width=1)
+        pts = values[-stats.HISTORY:]
+        if len(pts) < 2:
+            return
+        top = max(vmax, max(pts)) or 1
+        step = (x1 - x0) / (stats.HISTORY - 1)
+        start = x1 - step * (len(pts) - 1)
+        coords = []
+        for i, v in enumerate(pts):
+            coords += [start + i * step, y1 - (y1 - y0) * min(v, top) / top]
+        self.c.create_line(*coords, fill=color, width=2)
 
     def ring(self, cx, cy, r, pct, color, width=14):
         box = (cx - r, cy - r, cx + r, cy + r)
@@ -246,7 +271,7 @@ class Dashboard:
         x0, y0, x1, y1 = box
         vm = psutil.virtual_memory()
         gb = 1024 ** 3
-        self.card(box, "MEMORY")
+        self.card(box, "MEMORY", "memory")
         col = self.level(vm.percent)
         cx, cy = x0 + 112, y0 + 160
         self.ring(cx, cy, 92, vm.percent, col)
@@ -286,7 +311,7 @@ class Dashboard:
     def draw_hw(self, box, cfg):
         x0, y0, x1, y1 = box
         devices, err = self.hw_devices(cfg)
-        self.card(box, "HARDWARE")
+        self.card(box, "HARDWARE", "cpu")
         if err or not devices:
             self.text(x0 + 16, y0 + 64, err or "Reading sensors…", 13,
                       self.t["bad"] if err else self.t["dim"], wrap=x1 - x0 - 32)
@@ -303,7 +328,8 @@ class Dashboard:
             R = L + col_w - (16 if len(cols) > 1 else 0)
             yy = y0 + 64
             for name, rows in col:
-                self.text(L, yy, name[:chars].upper(), 12, self.t["accent"], "bold")
+                icons.draw(self.c, icons.for_device(name, rows), L, yy, 16, self.t["accent"])
+                self.text(L + 24, yy, name[:chars - 3].upper(), 12, self.t["accent"], "bold")
                 yy += 22
                 self.c.create_line(L, yy, R, yy, fill=self.t["edge"])
                 yy += 10
@@ -317,6 +343,93 @@ class Dashboard:
                         self.bar(L, R, yy - 4, pct, self.level(pct), h=4)
                         yy += 10
                 yy += 16
+
+    # ── clock + weather ─────────────────────────────────────────────
+    def size_clock(self, cfg, cross):
+        return 300 if self.horizontal else 190
+
+    def draw_clock(self, box, cfg):
+        x0, y0, x1, y1 = box
+        L, R = x0 + 16, x1 - 16
+        self.card(box, time.strftime("%A").upper(), "clock")
+        self.text(L, y0 + 52, time.strftime("%H:%M"), 48, weight="bold")
+        self.text(L + 4, y0 + 124, time.strftime("%d %B %Y"), 13, self.t["dim"])
+        city = (cfg.get("city") or "").strip()
+        w = stats.weather(city) if city else {}
+        if self.horizontal:  # weather goes under the date
+            wx, wy = L, y0 + 160
+        else:                # weather sits on the right of the time
+            wx, wy = max(L + 200, R - 170), y0 + 62
+        if not city:
+            self.text(wx, wy, "Set a city in Settings", 11, self.t["dim"])
+        elif "temp" in w:
+            icons.draw(self.c, "cloud", wx, wy, 30, self.t["accent"])
+            self.text(wx + 40, wy - 4, f"{w['temp']:.0f}°C", 26, weight="bold")
+            self.text(wx, wy + 40, f"{w['text']}", 12, self.t["dim"])
+            self.text(wx, wy + 60, f"{w['city']} · {w['hum']:.0f}% · {w['wind']:.0f} km/h"[:30], 11, self.t["dim"])
+        else:
+            self.text(wx, wy, w.get("error", "Loading weather…")[:28], 11, self.t["dim"])
+
+    # ── network ─────────────────────────────────────────────────────
+    def size_net(self, cfg, cross):
+        return 320 if self.horizontal else 190
+
+    def draw_net(self, box, cfg):
+        x0, y0, x1, y1 = box
+        L, R = x0 + 16, x1 - 16
+        self.card(box, "NETWORK", "net")
+        now = stats.now()
+        down, up = now.get("down", 0), now.get("up", 0)
+        mid = (L + R) / 2
+        self.text(L, y0 + 56, "↓ DOWNLOAD", 11, self.t["dim"])
+        self.text(L, y0 + 74, stats.fmt_rate(down), 20, weight="bold")
+        self.text(mid, y0 + 56, "↑ UPLOAD", 11, self.t["dim"])
+        self.text(mid, y0 + 74, stats.fmt_rate(up), 20, self.t["accent"], "bold")
+        dh, uh = stats.history("down"), stats.history("up")
+        top = max([1024 * 64] + dh + uh)  # never zoom in below 64 KB/s, or noise looks like traffic
+        gy0, gy1 = y0 + 116, y1 - 16
+        self.spark(L, gy0, R, gy1, dh, top, self.t["fg"])
+        self.spark(L, gy0, R, gy1, uh, top, self.t["accent"])
+
+    # ── CPU / GPU history graphs ────────────────────────────────────
+    def size_graphs(self, cfg, cross):
+        return 380 if self.horizontal else 270
+
+    def draw_graphs(self, box, cfg):
+        x0, y0, x1, y1 = box
+        L, R = x0 + 16, x1 - 16
+        self.card(box, "ACTIVITY · 60 s", "graph")
+        now = stats.now()
+        rows = [("CPU", "cpu_load", "cpu_temp"), ("GPU", "gpu_load", "gpu_temp")]
+        band = (y1 - y0 - 64) / len(rows)
+        for i, (name, load_k, temp_k) in enumerate(rows):
+            ty = y0 + 56 + i * band
+            load, temp = now.get(load_k), now.get(temp_k)
+            self.text(L, ty, name, 13, self.t["accent"], "bold")
+            right = ("--" if load is None else f"{load:.0f}%") + ("" if temp is None else f"  ·  {temp:.0f}°C")
+            self.text(R, ty, right, 13, anchor="ne")
+            gy0, gy1 = ty + 24, ty + band - 14
+            self.spark(L, gy0, R, gy1, stats.history(temp_k), 100, self.t["warn"])
+            self.spark(L, gy0, R, gy1, stats.history(load_k), 100, self.t["accent"])
+
+    # ── disk usage ──────────────────────────────────────────────────
+    def size_disks(self, cfg, cross):
+        return 320 if self.horizontal else 64 + 46 * max(1, len(stats.disks()))
+
+    def draw_disks(self, box, cfg):
+        x0, y0, x1, y1 = box
+        L, R = x0 + 16, x1 - 16
+        self.card(box, "DISKS", "disk")
+        gb = 1024 ** 3
+        yy = y0 + 58
+        for mount, used, total in stats.disks():
+            if yy > y1 - 40:
+                break
+            pct = used / total * 100 if total else 0
+            self.text(L, yy, mount, 13, weight="bold")
+            self.text(R, yy, f"{(total - used) / gb:.0f} GB free of {total / gb:.0f}", 12, self.t["dim"], anchor="ne")
+            self.bar(L, R, yy + 24, pct, self.level(pct), h=5)
+            yy += 46
 
     def draw_media(self, box, cfg):
         x0, y0, x1, y1 = box
@@ -340,7 +453,7 @@ class Dashboard:
         x0, y0, x1, y1 = box
         L, R = x0 + 16, x1 - 16
         info = claude_info.snapshot()
-        self.card(box, "Claude")
+        self.card(box, "Claude", "claude")
         if not info:
             self.text(L, y0 + 56, "No session found", 15, self.t["dim"])
             return
@@ -364,7 +477,7 @@ class Dashboard:
 
     def draw_notes(self, box, cfg):
         x0, y0, x1, y1 = box
-        self.card(box, str(cfg.get("title", "")))
+        self.card(box, str(cfg.get("title", "")), "notes")
         yy = y0 + 60
         for it in cfg.get("items") or []:
             it = {"text": it} if isinstance(it, str) else it

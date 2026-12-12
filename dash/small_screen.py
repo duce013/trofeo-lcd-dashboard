@@ -36,9 +36,22 @@ def _send_jpeg(lcd, img):
     lcd.send_jpeg(buf.getvalue())
 
 
+def _open_trofeo():
+    import trofeo  # 9.16" Trofeo Vision, LY bulk protocol; it reports problems via SystemExit
+    try:
+        return trofeo.Trofeo(trofeo.find_device()).open().handshake()
+    except SystemExit as e:
+        raise IOError(str(e)) from None
+
+
+def _send_trofeo(t, img):
+    t.send_pil(img)
+
+
 @dataclass(frozen=True)
 class Panel:
     tag: str
+    name: str
     path: str                          # settings file
     open: Callable[[], object]
     native: Callable[[object], tuple]  # device -> (w, h) as the panel takes frames
@@ -49,10 +62,13 @@ class Panel:
 
 
 PANELS = [
-    Panel('5.5in', dash.SMALL_PATH, lambda: BulkLcd().open(), lambda d: d.resolution, _send_jpeg,
+    Panel('9.16in', 'Trofeo Vision 9.16"', dash.CUSTOM_PATH, _open_trofeo, lambda t: (t.width, t.height), _send_trofeo,
+          video_fps=24, idle_s=1.0,  # LY panels show their logo ~2-3 s after the last frame
+          describe=lambda t: f"PM={t.pm} {t.width}x{t.height}"),
+    Panel('5.5in', 'Thermalright 5.5"', dash.SMALL_PATH, lambda: BulkLcd().open(), lambda d: d.resolution, _send_jpeg,
           video_fps=20, idle_s=0.5,  # the 5.5" shows its logo ~2 s after the last frame
           describe=lambda d: f"PM={d.pm} SUB={d.sub} {d.resolution[0]}x{d.resolution[1]}"),
-    Panel('3.5in', dash.TURING_PATH, lambda: TuringLcd().open(), lambda d: d.size,
+    Panel('3.5in', 'Turing Smart Screen 3.5"', dash.TURING_PATH, lambda: TuringLcd().open(), lambda d: d.size,
           lambda d, img: d.send_image(img),
           video_fps=8, idle_s=1.0,  # serial link: only changed bands are sent, a full frame is ~1.4 s
           describe=lambda d: f"{d.size[0]}x{d.size[1]} on serial"),
@@ -61,6 +77,34 @@ PANELS = [
 
 def log(tag, msg):
     print(f"[{time.strftime('%H:%M:%S')}] [{tag}] {msg}", flush=True)
+
+
+PANELS_PATH = os.path.join(dash.DATA_DIR, "panels.json")  # what's plugged in, for the settings window
+_status_lock = threading.Lock()
+
+
+def set_status(panel: Panel, connected: bool, size=None):
+    """Record a panel as seen (and whether it's connected now); the settings list is built from this."""
+    import json
+    with _status_lock:
+        try:
+            with open(PANELS_PATH, encoding="utf-8") as f:
+                data = json.load(f)
+        except (OSError, ValueError):
+            data = {}
+        entry = data.get(panel.tag, {})
+        entry.update(name=panel.name, path=panel.path, connected=connected, seen=time.strftime("%Y-%m-%d %H:%M"))
+        if size:
+            entry["size"] = list(size)
+        data[panel.tag] = entry
+        tmp = PANELS_PATH + ".tmp"
+        try:
+            os.makedirs(dash.DATA_DIR, exist_ok=True)
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(data, f, indent=2, ensure_ascii=False)
+            os.replace(tmp, PANELS_PATH)
+        except OSError:
+            pass
 
 
 def orient(img, native, flip: bool):
@@ -85,7 +129,10 @@ def stream(panel: Panel, lcd, stop: threading.Event):
         t0 = time.perf_counter()
         if time.time() - base_at >= BASE_REFRESH_S:
             cfg = dash.load_custom(panel.path)
-            vw, vh = view_size(native, cfg.get("orientation") == "portrait")
+            o = cfg.get("orientation")
+            # unset ("auto"): very wide panels like the 9.16" are usually mounted standing up
+            portrait = o == "portrait" or (o not in ("portrait", "landscape") and native[0] > 3 * native[1])
+            vw, vh = view_size(native, portrait)
             scale = max(1.0, DESIGN_WIDTH / min(vw, vh))
             rw, rh = round(vw * scale), round(vh * scale)
             if view is None:
@@ -126,12 +173,14 @@ def run(panel: Panel, stop: threading.Event):
             continue
         announced = False
         log(panel.tag, f"connected {panel.describe(lcd)}")
+        set_status(panel, True, panel.native(lcd))
         try:
             stream(panel, lcd, stop)
         except Exception as e:
             log(panel.tag, f"stream stopped: {type(e).__name__}: {e}")
         finally:
             lcd.close()
+            set_status(panel, False)
         stop.wait(2.0)
 
 
