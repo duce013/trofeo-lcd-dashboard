@@ -20,6 +20,9 @@ OPENRGB_CANDIDATES = [os.path.join(os.environ.get("ProgramFiles", r"C:\Program F
                       os.path.join(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)"), "OpenRGB", "OpenRGB.exe"),
                       os.path.join(os.environ.get("LOCALAPPDATA", ""), "Programs", "OpenRGB", "OpenRGB.exe")]
 NO_WINDOW = 0x08000000
+SETTLE_S = 0.3      # pause between a mode change and its colors
+QUIET_S = 3         # rgb.json must be unchanged this long before the keeper re-applies it
+REASSERT_S = 300    # and it re-applies anyway this often (GPU dark after sleep / driver reset)
 MAX_ZONE_LEDS = 300  # OpenRGB's lib doesn't expose each header's limit; it rejects too-large sizes itself
 
 
@@ -33,6 +36,27 @@ def server_up(timeout=0.5) -> bool:
             return True
     except OSError:
         return False
+
+
+OPENRGB_CFG = os.path.join(os.environ.get("APPDATA", ""), "OpenRGB", "OpenRGB.json")
+
+
+def disable_openrgb_autoprofile() -> bool:
+    """OpenRGB can load its own saved profile at start ("setprofile": true), which fights our colors.
+    Flip only that key (text edit: the file can contain duplicate keys a JSON round-trip would lose)."""
+    try:
+        with open(OPENRGB_CFG, encoding="utf-8") as f:
+            text = f.read()
+    except OSError:
+        return False
+    new = text.replace('"setprofile": true', '"setprofile": false')
+    if new == text:
+        return False
+    with open(OPENRGB_CFG + ".trofeo-backup", "w", encoding="utf-8") as f:
+        f.write(text)  # one-step undo
+    with open(OPENRGB_CFG, "w", encoding="utf-8") as f:
+        f.write(new)
+    return True
 
 
 def ensure_server(wait_s=60) -> bool:
@@ -55,10 +79,15 @@ def ensure_server(wait_s=60) -> bool:
     return False
 
 
-def hex_to_rgb(h: str):
+def hex_to_rgb(h: str, gain=None):
+    """'#rrggbb' -> RGBColor, with optional per-device calibration gains {'r','g','b'} in percent:
+    LEDs on different parts render the same value differently, gains make them match."""
     from openrgb.utils import RGBColor
     h = h.lstrip("#")
-    return RGBColor(int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16))
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    if gain:
+        r, g, b = (min(255, round(v * float(gain.get(k, 100)) / 100)) for v, k in ((r, "r"), (g, "g"), (b, "b")))
+    return RGBColor(r, g, b)
 
 
 def load() -> dict:
@@ -176,13 +205,14 @@ class Rgb:
             mode.speed = scale(cfg["speed"], info["speed"])
         if cfg.get("brightness") is not None and info["brightness"]:
             mode.brightness = scale(cfg["brightness"], info["brightness"])
-        colors = colors_of(cfg)
+        colors, gain = colors_of(cfg), cfg.get("gain")
         if colors and info["mode_colors"]:  # effects with their own color slots (e.g. RAM Color Pulse)
             k = max(1, info["n_colors"])
-            mode.colors = [hex_to_rgb(colors[i % len(colors)]) for i in range(k)]
+            mode.colors = [hex_to_rgb(colors[i % len(colors)], gain) for i in range(k)]
         d.set_mode(mode)
         if not colors or not info["per_led"]:
             return
+        time.sleep(SETTLE_S)  # some controllers (ASUS GPU) drop colors sent right after a mode change
         pattern = cfg.get("pattern") or "solid"
         zones = cfg.get("zones") or {}
         for z in d.zones:  # a zone's own colors/pattern when set, else the device's
@@ -192,11 +222,14 @@ class Rgb:
             zcolors, zpattern = (colors_of(zc), zc.get("pattern") or pattern) if zc else (colors, pattern)
             leds = pattern_colors(zcolors or colors, len(z.leds), zpattern)
             if leds:
-                z.set_colors([hex_to_rgb(c) for c in leds])
+                rgbs = [hex_to_rgb(c, gain) for c in leds]
+                for _ in range(2 if d.type.name == "GPU" else 1):  # GPUs over SMBus can miss a write
+                    z.set_colors(rgbs)
 
     def apply_all(self, data: dict) -> int:
         keys, n = device_keys(self.devices), 0
-        for key, cfg in (data.get("devices") or {}).items():
+        items = sorted((data.get("devices") or {}).items(), key=lambda kv: "GPU" in kv[0].upper() or "RADEON" in kv[0].upper())
+        for key, cfg in items:  # GPU last: its slow SMBus writes don't delay the rest
             if key in keys:  # a device that isn't connected now is skipped, its settings kept
                 self.apply(key, cfg)
                 n += 1
@@ -210,8 +243,14 @@ class Rgb:
 
 
 def keeper(stop: threading.Event, log=print):
-    """Logon task thread: keep OpenRGB's server up and re-apply rgb.json whenever it changes."""
-    applied_mtime, announced = None, False
+    """Logon task thread: keep OpenRGB's server up and put rgb.json's lighting back.
+
+    The settings window applies changes live itself, so this only re-applies when the file has been
+    quiet for a few seconds (no storm of re-sends while you click around) and every few minutes
+    (some GPUs go dark after sleep or a driver reset)."""
+    if disable_openrgb_autoprofile():
+        log("[rgb] turned off OpenRGB's own startup profile (it fought our colors)")
+    applied_mtime, applied_at, announced = None, 0.0, False
     while not stop.is_set():
         if not os.path.isfile(RGB_PATH):
             stop.wait(5)
@@ -223,13 +262,15 @@ def keeper(stop: threading.Event, log=print):
             stop.wait(30)
             continue
         mtime = os.path.getmtime(RGB_PATH)
-        if mtime != applied_mtime:
+        changed = mtime != applied_mtime and time.time() - mtime > QUIET_S
+        if changed or time.time() - applied_at > REASSERT_S:
             try:
                 r = Rgb("TrofeoLCD-keeper")
                 n = r.apply_all(load())
                 r.close()
-                applied_mtime, announced = mtime, False
-                log(f"[rgb] applied lighting to {n} device(s)")
+                if changed:
+                    log(f"[rgb] applied lighting to {n} device(s)")
+                applied_mtime, applied_at, announced = mtime, time.time(), False
             except Exception as e:
                 log(f"[rgb] apply failed: {type(e).__name__}: {e}")
                 stop.wait(10)

@@ -43,6 +43,9 @@ PAGES = [("layout", "Layout", "▤"), ("media", "Video", "▶"), ("colors", "Col
          ("devices", "Devices", "▣"), ("notes", "Notes", "✎"), ("lighting", "Lighting", "✦")]
 RGB_TYPES = {"MOTHERBOARD": "Motherboard", "GPU": "Graphics card", "DRAM": "Memory", "COOLER": "Cooler",
              "LEDSTRIP": "LED strip", "KEYBOARD": "Keyboard", "MOUSE": "Mouse", "HEADSET": "Headset"}
+PALETTES = [("Ice", ["#2ee6f2"], "Solid"), ("Violet", ["#b46bff"], "Solid"),
+            ("Sunset", ["#ff5f6d", "#ffc371"], "Gradient"), ("Fire", ["#ff2a00", "#ff9a00"], "Gradient"),
+            ("Forest", ["#1db954", "#0f5132"], "Gradient"), ("White", ["#ffffff"], "Solid")]
 QUICK_MODES = {"rainbow": ("Rainbow", "Rainbow Wave", "Spectrum Cycle", "Color Wave", "Wave"),
                "static": ("Static", "Direct", "Custom"), "off": ("Off",)}
 
@@ -497,9 +500,40 @@ class Settings:
             ctk.CTkButton(row, text=label, height=36, corner_radius=10, font=font(13),
                           fg_color=ACC if kind == "static" else "#1c1c1e", text_color="#0b0b0c" if kind == "static" else FG,
                           hover_color=ACC_DARK, command=lambda k=kind: self._rgb_all_do(k)).pack(side="left", padx=(0, 10))
+        pal = ctk.CTkFrame(allc, fg_color="transparent")
+        pal.pack(fill="x", padx=20, pady=(0, 16))
+        ctk.CTkLabel(pal, text="PALETTES", font=font(10, "bold", num=True), text_color=DIM).pack(side="left", padx=(0, 10))
+        for name, cols, pattern in PALETTES:
+            ctk.CTkButton(pal, text=name, height=30, width=86, corner_radius=8, font=font(12),
+                          fg_color=cols[0], hover_color=cols[-1], text_color="#0b0b0c",
+                          command=lambda c=cols, p=pattern: self._rgb_palette(c, p)).pack(side="left", padx=(0, 8))
         self.rgb_cards = {}
         for d in devs:
             self._rgb_device_card(d)
+        self._rgb_preview_tick()
+
+    def _rgb_palette(self, cols, pattern):
+        self.rgb_all["colors"][:] = list(cols)
+        self.rgb_all["pattern"].set(pattern)
+        self._rgb_all_do("static")
+
+    def _rgb_preview_tick(self):
+        """Redraw every device's LED strip from its current colors, pattern and calibration."""
+        import rgb
+        for ui in getattr(self, "rgb_cards", {}).values():
+            cv = ui["preview"]
+            if not cv.winfo_exists():
+                return
+            w = max(50, cv.winfo_width())
+            n = max(1, min(ui["leds"], 120))
+            cols = rgb.pattern_colors(ui["colors"], n, ui["pattern"].get().lower())
+            gain = {k: v.get() for k, v in ui["gain"].items()}
+            cv.delete("all")
+            for i, c in enumerate(cols):
+                rc = rgb.hex_to_rgb(c, gain)
+                cv.create_rectangle(i * w / n, 0, (i + 1) * w / n - (1 if n < 60 else 0), 14,
+                                    fill="#%02x%02x%02x" % (rc.red, rc.green, rc.blue), width=0)
+        self.root.after(500, self._rgb_preview_tick)
 
     def _color_editor(self, parent, state, allow_empty=False):
         """Swatches (click to change, + / − to add or remove) and a pattern picker for a colors list."""
@@ -569,6 +603,18 @@ class Settings:
                       hover_color="#d4d4d6", text_color="#0b0b0c",
                       command=lambda k=d["key"]: self._rgb_apply(k)).pack(side="right")
         self._color_editor(c, ui)
+        g = saved.get("gain") or {}
+        ui["gain"] = {k: tk.IntVar(value=int(g.get(k, 100))) for k in "rgb"}
+        ui["leds"] = d["leds"]
+        ui["preview"] = tk.Canvas(c, height=14, bg=CARD, highlightthickness=0)  # live LED strip
+        ui["preview"].pack(fill="x", padx=20, pady=(6, 2))
+        cal = ctk.CTkFrame(c, fg_color="transparent")
+        cal.pack(fill="x", padx=20, pady=(4, 0))
+        ctk.CTkLabel(cal, text="CALIBRATION", font=font(10, "bold", num=True), text_color=DIM).pack(side="left", padx=(0, 10))
+        for k, col in (("r", "#e5484d"), ("g", "#46a758"), ("b", "#3e63dd")):
+            ctk.CTkLabel(cal, text=k.upper(), font=font(12, "bold"), text_color=col).pack(side="left")
+            ctk.CTkSlider(cal, from_=0, to=100, number_of_steps=20, variable=ui["gain"][k], width=110,
+                          progress_color=col, button_color="#6e6e73", fg_color="#2a2a2d").pack(side="left", padx=(4, 14))
         ui["sliders"] = ctk.CTkFrame(c, fg_color="transparent", height=4)  # empty CTkFrames default to 200 px
         ui["sliders"].pack(fill="x", padx=8)
         if len(d["zones"]) > 1:
@@ -615,6 +661,7 @@ class Settings:
         ui = self.rgb_cards[key]
         sizes = {z: int(v.get()) for z, v in ui["sizes"].items() if v.get().strip().isdigit()}
         return {"mode": ui["mode"].get(), "colors": list(ui["colors"]), "pattern": ui["pattern"].get().lower(),
+                "gain": {k: v.get() for k, v in ui["gain"].items()},
                 "speed": ui["speed"].get(), "brightness": ui["brightness"].get(), "sizes": sizes,
                 "zones": {z: {"colors": list(s["colors"]), "pattern": s["pattern"].get().lower()}
                           for z, s in ui["zones"].items() if s["colors"]}}
