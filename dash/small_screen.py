@@ -123,7 +123,7 @@ def view_size(native, portrait: bool):
 
 def stream(panel: Panel, lcd, stop: threading.Event):
     native = panel.native(lcd)
-    view = slot = src = None
+    view = slot = src = overlay = None
     src_key, base, base_at, flip, scale = None, None, 0.0, False, 1.0
     while not stop.is_set():
         t0 = time.perf_counter()
@@ -139,8 +139,11 @@ def stream(panel: Panel, lcd, stop: threading.Event):
                 view = dash.ImageDashboard(rw, rh)
             view.resize(rw, rh)
             base = view.render(cfg)
+            overlay = view.overlay  # set when the video fills the screen under the sections
             if scale > 1:
                 base = base.resize((vw, vh), media.Image.LANCZOS)
+                if overlay is not None:
+                    overlay = overlay.resize((vw, vh), media.Image.LANCZOS)
             base_at, slot, flip = time.time(), view.player, bool(cfg.get("flip"))
             key = (slot.path, slot.fit)
             if key != src_key:
@@ -152,8 +155,14 @@ def stream(panel: Panel, lcd, stop: threading.Event):
             x, y, w, h = (round(v / scale) for v in slot.box)
             frame = src.frame(w, h, slot.fit or "cover")
             if frame is not None:
-                img = base.copy()
-                img.paste(frame, (x, y))
+                if overlay is not None:
+                    img = media.Image.new("RGBA", base.size, (0, 0, 0, 255))
+                    img.paste(frame, ((base.width - frame.width) // 2, (base.height - frame.height) // 2))
+                    img.alpha_composite(overlay)
+                    img = img.convert("RGB")
+                else:
+                    img = base.copy()
+                    img.paste(frame, (x, y))
         panel.send(lcd, orient(img, native, flip))
         period = 1 / panel.video_fps if (src and src.animated and slot.box) else panel.idle_s
         stop.wait(max(0.0, period - (time.perf_counter() - t0)))

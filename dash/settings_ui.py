@@ -13,6 +13,7 @@ from PIL import Image
 
 import lcd_dashboard as dash
 import media
+import stats
 import updater
 from version import VERSION
 
@@ -71,7 +72,7 @@ def screens() -> dict:
         w, h = sorted(st.get("size") or DEFAULT_SIZE.get(p.tag, (800, 480)), reverse=True)
         out[p.tag] = {"label": ("● " if st.get("connected") else "○ ") + SHORT.get(p.tag, f"{w}×{h}"),
                       "name": p.name, "path": p.path, "sizes": (f"{h}×{w}", f"{w}×{h}"),
-                      "connected": bool(st.get("connected"))}
+                      "connected": bool(st.get("connected")), "native": (w, h)}
     return out
 
 
@@ -118,8 +119,8 @@ class Settings:
         self.colors = dict(self.cfg["theme"])
         self.show_vars = {s: tk.BooleanVar(value=bool(self.cfg["show"].get(s))) for s in dash.SECTIONS}
         root.title("TrofeoLCD")
-        root.geometry("980x680")
-        root.minsize(900, 600)
+        root.geometry("1260x760")
+        root.minsize(1120, 620)
         root.configure(fg_color=WIN)
 
         side = ctk.CTkFrame(root, width=220, corner_radius=0, fg_color=SIDE)
@@ -172,6 +173,7 @@ class Settings:
                       fg_color="transparent", border_width=1, border_color=BORDER, hover_color=HOVER,
                       text_color=DIM, command=self.reset).pack(fill="x", pady=(8, 0))
 
+        self.build_preview(root)
         self.body = ctk.CTkFrame(root, fg_color="transparent")
         self.body.pack(side="left", fill="both", expand=True, padx=28, pady=24)
         self.pages = {}
@@ -285,7 +287,7 @@ class Settings:
         self.draw_rows()
 
     def page_media(self, p):
-        self.header(p, "Video / animation", "Loops in the space at the bottom of the screen")
+        self.header(p, "Video / animation", "Plays in its own section, or full-screen behind everything")
         m = self.cfg["media"]
         self.media_path = tk.StringVar(value=m.get("path", ""))
         c = self.card(p, "Now playing")
@@ -303,6 +305,21 @@ class Settings:
         self.progress = ctk.CTkProgressBar(c, progress_color=ACC, fg_color="#2a2a2d", height=6)
         self.progress.set(0)
         self.progress.pack(fill="x", padx=20, pady=(4, 18))
+        cm = self.card(p, "Placement")
+        self.media_mode = tk.StringVar(value="Full-screen background" if m.get("mode") == "background" else "Own section")
+        ctk.CTkSegmentedButton(cm, values=["Own section", "Full-screen background"], variable=self.media_mode,
+                               font=font(13), height=36, corner_radius=10, fg_color="#0b0b0c",
+                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
+                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 6))
+        ctk.CTkLabel(cm, text="Full-screen: the video fills the whole LCD and the sections sit on top of it.",
+                     font=font(12), text_color=DIM).pack(anchor="w", padx=20)
+        ctk.CTkLabel(cm, text="SECTION BACKGROUND OVER THE VIDEO", font=font(10, "bold", num=True),
+                     text_color=DIM).pack(anchor="w", padx=20, pady=(14, 4))
+        self.panel_bg = tk.StringVar(value={"solid": "Solid", "clear": "Transparent"}.get(self.cfg.get("panel_bg"), "Glass"))
+        ctk.CTkSegmentedButton(cm, values=["Solid", "Glass", "Transparent"], variable=self.panel_bg,
+                               font=font(13), height=36, corner_radius=10, fg_color="#0b0b0c",
+                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
+                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(0, 18))
         c2 = self.card(p, "Fit")
         self.fit = tk.StringVar(value={"cover": "Fill", "contain": "Fit whole"}[m.get("fit", "cover")])
         ctk.CTkSegmentedButton(c2, values=["Fill", "Fit whole"], variable=self.fit,
@@ -431,6 +448,75 @@ class Settings:
         self.notes.insert("1.0", "\n".join(lines))
 
     # ── save / reset ────────────────────────────────────────────────
+    # ── live preview ────────────────────────────────────────────────
+    PREVIEW_W, PREVIEW_H = 250, 560
+
+    def build_preview(self, root):
+        """Right-hand column: the screen as it will look, redrawn from the unsaved settings."""
+        col = ctk.CTkFrame(root, width=self.PREVIEW_W + 40, corner_radius=0, fg_color=SIDE)
+        col.pack(side="right", fill="y")
+        col.pack_propagate(False)
+        ctk.CTkLabel(col, text="LIVE PREVIEW", font=font(10, "bold", num=True), text_color=DIM).pack(anchor="w", padx=20, pady=(26, 8))
+        self.preview = ctk.CTkLabel(col, text="Drawing…", text_color=DIM, fg_color="#000000", corner_radius=8)
+        self.preview.pack(padx=20)
+        ctk.CTkLabel(col, text="Updates as you change settings.\nPress Save to send it to the LCD.",
+                     font=font(12), text_color=DIM, justify="left").pack(anchor="w", padx=20, pady=12)
+        self._pv_view = self._pv_src = self._pv_src_path = None
+        self._pv_out, self._pv_busy = None, False
+        self.root.after(600, self._preview_tick)
+
+    def _preview_tick(self):
+        if not self.preview.winfo_exists():
+            return
+        if self._pv_out is not None:  # a finished frame from the worker
+            img, self._pv_out = self._pv_out, None
+            self._pv_img = ctk.CTkImage(img, size=img.size)
+            self.preview.configure(image=self._pv_img, text="")
+        if not self._pv_busy:
+            try:
+                cfg = json.loads(json.dumps(self.collect()))
+            except (tk.TclError, ValueError, AttributeError):
+                cfg = None
+            if cfg:
+                self._pv_busy = True
+                threading.Thread(target=self._preview_render, args=(cfg,), daemon=True).start()
+        self.root.after(1000, self._preview_tick)
+
+    def _preview_render(self, cfg):
+        try:
+            native = self.screens[self.screen].get("native") or DEFAULT_SIZE.get(self.screen, (960, 540))
+            o = cfg.get("orientation")
+            portrait = o == "portrait" or (o not in ("portrait", "landscape") and native[0] > 3 * native[1])
+            vw, vh = small_screen.view_size(native, portrait)
+            scale = max(1.0, small_screen.DESIGN_WIDTH / min(vw, vh))
+            if self._pv_view is None:
+                stats.start()
+                self._pv_view = dash.ImageDashboard(round(vw * scale), round(vh * scale))
+            v = self._pv_view
+            v.resize(round(vw * scale), round(vh * scale))
+            img = v.render(cfg)
+            slot = v.player
+            if slot.path and os.path.isfile(slot.path):
+                if slot.path != self._pv_src_path:
+                    self._pv_src, self._pv_src_path = media.VideoSource(slot.path), slot.path
+                x, y, w, h = (round(n) for n in slot.box)
+                frame = self._pv_src.frame(w, h, slot.fit or "cover")
+                if frame is not None:
+                    if v.overlay is not None:
+                        img = Image.new("RGBA", img.size, (0, 0, 0, 255))
+                        img.paste(frame, ((img.width - frame.width) // 2, (img.height - frame.height) // 2))
+                        img.alpha_composite(v.overlay)
+                        img = img.convert("RGB")
+                    else:
+                        img = img.copy()
+                        img.paste(frame, (x, y))
+            k = min(self.PREVIEW_W / img.width, self.PREVIEW_H / img.height)
+            self._pv_out = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.LANCZOS)
+        except Exception as e:  # never let the preview take the window down
+            print("preview:", type(e).__name__, e)
+        finally:
+            self._pv_busy = False
+
     def flash(self, text):
         self.status.configure(text=text)
 
@@ -442,7 +528,9 @@ class Settings:
         cfg["processes"] = int(self.procs.get())
         cfg["notes_height"] = int(self.notes_h.get())
         cfg["media"] = {"path": self.media_path.get(),
-                        "fit": "contain" if self.fit.get() == "Fit whole" else "cover"}
+                        "fit": "contain" if self.fit.get() == "Fit whole" else "cover",
+                        "mode": "background" if self.media_mode.get().startswith("Full") else "section"}
+        cfg["panel_bg"] = {"Solid": "solid", "Transparent": "clear"}.get(self.panel_bg.get(), "glass")
         cfg["theme"] = self.colors
         cfg["orientation"] = ORIENT[self.orient.get()]
         cfg["city"] = self.city.get().strip()

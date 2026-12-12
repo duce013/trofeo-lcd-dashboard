@@ -32,8 +32,9 @@
   - **Memory**: usage ring, used / free / total, and the processes using the most RAM.
   - **Hardware**: CPU, GPU, disks and fans in the style of HWMonitor (load, temperature, clock, power, VRAM, RPM). Powered by LibreHardwareMonitor.
   - **Video / animation**: any MP4, MOV, MKV, WEBM, GIF or image loops in the space that's left. Large videos (even 4K) are shrunk once so playback stays light.
+    Or play it **full-screen behind everything**, with the sections on top as solid, glass or transparent panels.
   - Optional **Claude Code** usage card and a free-text **Notes** card.
-- **Settings app** — toggle and reorder sections, change the video, pick a color preset (Cyan ROG, ROG Red, Purple, Green, White) or set every color yourself, hide devices, write notes. Changes reach the LCD within 2 seconds.
+- **Settings app** — toggle and reorder sections, change the video, pick a color preset (Cyan ROG, ROG Red, Purple, Green, White) or set every color yourself, hide devices, write notes. Changes reach the LCD within 2 seconds. A **live preview** in the settings window shows the screen before you save.
 - **One file to share** — `TrofeoLCD.exe` installs itself, starts with Windows and can uninstall itself.
 
 The default look is a near-black, cyan-accented theme with chamfered cards, made to match a white ROG build with ice-blue fans.

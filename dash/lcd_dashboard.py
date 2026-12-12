@@ -39,7 +39,7 @@ SECTIONS = ["clock", "ram", "hw", "graphs", "net", "disks", "media", "claude", "
 DEFAULTS = {"order": SECTIONS,
             "show": {"clock": True, "ram": True, "hw": True, "graphs": False, "net": True, "disks": False,
                      "media": True, "claude": False, "notes": False},
-            "processes": 8, "hidden_devices": [], "media": {"path": "", "fit": "cover"},
+            "processes": 8, "hidden_devices": [], "media": {"path": "", "fit": "cover", "mode": "section"}, "panel_bg": "glass",
             "theme": DEFAULT_THEME, "title": "", "items": [], "notes_height": 300,
             "orientation": "auto", "city": "", "frame": "chamfer", "gap": GAP}
 # The 5.5" USB panel (960x540) has its own settings file; it draws as an image, not a window.
@@ -165,6 +165,7 @@ def fit_columns(devices, width, col_h):
 
 class Dashboard:
     frame, gap = "chamfer", GAP  # per-screen settings, refreshed by draw_frame()
+    panels, overlay = None, None  # set only while drawing sections over a full-screen video
 
     def __init__(self, root, mon):
         self.root = root
@@ -214,13 +215,22 @@ class Dashboard:
         chamfer (angular, accent corner ticks) · rounded · line (title + underline only) · none."""
         x0, y0, x1, y1 = box
         c, a, style = CHAMFER, self.t["accent"], getattr(self, "frame", "chamfer")
+        over_video = self.panels is not None  # panels are filled later, see-through, over the video
+        fill = None if over_video else self.t["card"]
         if style == "chamfer":
             pts = [x0 + c, y0, x1, y0, x1, y1 - c, x1 - c, y1, x0, y1, x0, y0 + c]
-            self.c.create_polygon(pts, fill=self.t["card"], outline=self.t["edge"], width=1)
+        elif style == "rounded":
+            pts = rounded_rect(x0, y0, x1, y1, 18)
+        else:
+            pts = [x0, y0, x1, y0, x1, y1, x0, y1]
+        if over_video and title:
+            self.panels.append(pts)
+        if style == "chamfer":
+            self.c.create_polygon(pts, fill=fill, outline=self.t["edge"], width=1)
             self.c.create_line(x0, y0 + c + 28, x0, y0 + c, x0 + c, y0, x0 + c + 28, y0, fill=a, width=2)
             self.c.create_line(x1, y1 - c - 28, x1, y1 - c, x1 - c, y1, x1 - c - 28, y1, fill=a, width=2)
         elif style == "rounded":
-            self.c.create_polygon(rounded_rect(x0, y0, x1, y1, 18), fill=self.t["card"], outline=self.t["edge"], width=1)
+            self.c.create_polygon(pts, fill=fill, outline=self.t["edge"], width=1)
         elif style == "line" and title:
             self.c.create_line(x0 + 16, y0 + 48, x1 - 16, y0 + 48, fill=self.t["edge"], width=1)
         if title and icon:
@@ -515,6 +525,8 @@ class Dashboard:
     def layout(self, cfg):
         """[(section, box)] along the stacking axis; media takes what's left."""
         shown = [s for s in cfg["order"] if cfg["show"].get(s)]
+        if video_behind(cfg):
+            shown = [s for s in shown if s != "media"]  # the video is the whole screen, not a section
         main = (self.w if self.horizontal else self.h) - 2 * MARGIN
         cross = (self.h if self.horizontal else self.w) - 2 * MARGIN
         sizes = {s: getattr(self, f"size_{s}")(cfg, cross) for s in shown if s != "media"}
@@ -540,7 +552,9 @@ class Dashboard:
             self.c.configure(bg=self.t["bg"])
             self.c.delete("all")
             boxes = self.layout(cfg)
-            if "media" not in [s for s, _ in boxes]:
+            if video_behind(cfg) and isinstance(self.player, MediaSlot):
+                self.player.show(cfg["media"]["path"], cfg["media"].get("fit", "cover"), (0, 0, self.w, self.h))
+            elif "media" not in [s for s, _ in boxes]:
                 self.player.hide()
             for s, box in boxes:
                 getattr(self, f"draw_{s}")(box, cfg)
@@ -557,6 +571,15 @@ class Dashboard:
         self.root.configure(bg={**DEFAULT_THEME, **cfg["theme"]}["bg"])
         self.draw_frame(cfg)
         self.root.after(REFRESH_MS, self.tick)
+
+
+PANEL_OPACITY = {"solid": 255, "glass": 165, "clear": 0}
+
+
+def video_behind(cfg) -> bool:
+    """True when the video fills the whole screen and the sections sit on top of it."""
+    m = cfg.get("media") or {}
+    return m.get("mode") == "background" and bool(m.get("path")) and os.path.isfile(m["path"])
 
 
 class MediaSlot:
@@ -592,10 +615,47 @@ class ImageDashboard(Dashboard):
             self.c = PilCanvas(w, h)
 
     def render(self, cfg):
-        """Returns the base image; self.player says where (and what) to composite video."""
+        """Returns the base image; self.player says where (and what) to composite video.
+        With the video behind everything, self.overlay is the RGBA layer to put on each frame."""
         self.player.hide()
+        self.overlay = None
+        if video_behind(cfg):
+            return self.render_overlay(cfg)
         self.draw_frame(cfg)
         return self.c.img.copy()
+
+    def render_overlay(self, cfg):
+        """Draw the sections twice, on black and on white: where the two differ the pixel is
+        (partly) see-through, which gives text and lines a true alpha. Panels go under them
+        with the chosen opacity (solid / glass / clear)."""
+        import numpy as np
+        from PIL import Image, ImageDraw
+        passes = []
+        for bg in ("#000000", "#ffffff"):
+            self.panels = []
+            self.draw_frame({**cfg, "theme": {**cfg["theme"], "bg": bg}})
+            passes.append(np.asarray(self.c.img, dtype=np.int32))
+        shapes, self.panels = self.panels, None
+        black, white = passes
+        alpha = np.clip(255 - (white - black).max(axis=2), 0, 255)
+        rgb = black * 255 // np.maximum(alpha, 1)[..., None]
+        content = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha]).astype("uint8"), "RGBA")
+        t = {**DEFAULT_THEME, **cfg["theme"]}
+        mask = Image.new("L", (self.w, self.h), 0)
+        md = ImageDraw.Draw(mask)
+        for pts in shapes:
+            md.polygon([(pts[i], pts[i + 1]) for i in range(0, len(pts) - 1, 2)],
+                       fill=PANEL_OPACITY.get(cfg.get("panel_bg"), PANEL_OPACITY["glass"]))
+        panel = Image.new("RGBA", (self.w, self.h), t["card"])
+        panel.putalpha(mask)
+        if cfg.get("panel_bg") != "solid":  # soft dark halo keeps text readable over a busy video
+            from PIL import ImageFilter
+            halo = content.getchannel("A").filter(ImageFilter.GaussianBlur(3)).point(lambda v: min(255, v * 2))
+            shadow = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
+            shadow.putalpha(halo)
+            panel = Image.alpha_composite(panel, shadow)
+        self.overlay = Image.alpha_composite(panel, content)
+        return Image.alpha_composite(Image.new("RGBA", (self.w, self.h), t["bg"]), self.overlay).convert("RGB")
 
 
 def main():
