@@ -192,6 +192,8 @@ class Rgb:
 
     def apply(self, key: str, cfg: dict):
         """cfg: {mode, color, zones: {zone: color}, speed, brightness, sizes: {zone: leds}}."""
+        if cfg.get("enabled") is False:  # left to its own firmware / vendor app
+            return
         d = self.devices[device_keys(self.devices).index(key)]
         for z in d.zones:  # addressable headers: tell OpenRGB how many LEDs are really connected
             n = (cfg.get("sizes") or {}).get(z.name)

@@ -683,7 +683,14 @@ class Settings:
               "pattern": tk.StringVar(value=(saved.get("pattern") or "solid").title()),
               "speed": tk.IntVar(value=int(saved.get("speed", 50))),
               "brightness": tk.IntVar(value=int(saved.get("brightness", 100))),
-              "zones": {}, "sizes": {}}
+              "zones": {}, "sizes": {}, "enabled": tk.BooleanVar(value=saved.get("enabled", True) is not False)}
+        ctrl = self.switch(c, "Controlled by this app", ui["enabled"])
+        ctrl.configure(command=lambda k=d["key"]: self._rgb_apply(k))
+        ctrl.pack(anchor="w", padx=20, pady=(6, 0))
+        if d["type"] == "GPU":
+            ctk.CTkLabel(c, text="Some ASUS cards go dark when OpenRGB writes to them — if yours does, turn this off "
+                                 "and the card keeps its own lighting (set it in ASUS GPU Tweak III).",
+                         font=font(11), text_color=DIM, wraplength=620, justify="left").pack(anchor="w", padx=20)
         ctk.CTkOptionMenu(top, values=d["modes"], variable=ui["mode"], width=180, font=font(13),
                           fg_color="#0b0b0c", button_color=ACC_DARK, button_hover_color=HOVER,
                           dropdown_fg_color=CARD, command=lambda _v, k=d["key"]: self._rgb_refresh(k)).pack(side="left")
@@ -748,7 +755,8 @@ class Settings:
     def _rgb_cfg(self, key):
         ui = self.rgb_cards[key]
         sizes = {z: int(v.get()) for z, v in ui["sizes"].items() if v.get().strip().isdigit()}
-        return {"mode": ui["mode"].get(), "colors": list(ui["colors"]), "pattern": ui["pattern"].get().lower(),
+        return {"enabled": ui["enabled"].get(),
+                "mode": ui["mode"].get(), "colors": list(ui["colors"]), "pattern": ui["pattern"].get().lower(),
                 "gain": {k: v.get() for k, v in ui["gain"].items()},
                 "speed": ui["speed"].get(), "brightness": ui["brightness"].get(), "sizes": sizes,
                 "zones": {z: {"colors": list(s["colors"]), "pattern": s["pattern"].get().lower()}
@@ -772,6 +780,8 @@ class Settings:
             kind = "static"
         keys = rgb.device_keys(self.rgb.devices)
         for key, ui in self.rgb_cards.items():
+            if not ui["enabled"].get():
+                continue  # the user handed this device back to its own lighting
             modes = [m.name for m in self.rgb.devices[keys.index(key)].modes]
             pick = next((m for m in QUICK_MODES[kind] if m in modes), None)
             if not pick:
