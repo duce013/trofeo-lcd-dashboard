@@ -111,6 +111,30 @@ def flow_columns(devices, col_h):
     return cols
 
 
+MIN_COL_W = 220
+
+
+def merge_drives(devices):
+    """Fold every temperature-only device (the disks) into one compact DRIVES block."""
+    drives, rest = [], []
+    for name, rows in devices:
+        if len(rows) == 1 and rows[0][0] == "Temperature":
+            short = " ".join(w.split("-")[0] for w in name.replace("_", " ").split()[:2])[:14]
+            drives.append((short, rows[0][1], None))
+        else:
+            rest.append((name, rows))
+    return rest + [("Drives", drives)] if len(drives) > 1 else devices
+
+
+def fit_columns(devices, width, col_h):
+    """Columns that fit width without overlap: merge the disks if needed, then drop what's left over."""
+    max_cols = max(1, int(width // MIN_COL_W))
+    cols = flow_columns(devices, col_h)
+    if len(cols) > max_cols:
+        cols = flow_columns(merge_drives(devices), col_h)
+    return cols[:max_cols]
+
+
 class Dashboard:
     def __init__(self, root, mon):
         self.root = root
@@ -262,21 +286,26 @@ class Dashboard:
             self.text(x0 + 16, y0 + 64, err or "Reading sensors…", 13,
                       self.t["bad"] if err else self.t["dim"], wrap=x1 - x0 - 32)
             return
-        cols = flow_columns(devices, y1 - y0 - 80) if self.horizontal else [devices]
+        if self.horizontal:
+            cols = fit_columns(devices, x1 - x0 - 32, y1 - y0 - 80)
+        else:  # vertical: merge the disks when the card was squeezed by the sections around it
+            fits = 64 + sum(device_height(r) for _, r in devices) <= y1 - y0
+            cols = [devices if fits else merge_drives(devices)]
         col_w = (x1 - x0 - 32) / len(cols)
+        chars = max(10, int(col_w / 9.5))  # rough Bahnschrift 12-13pt width, keeps label and value apart
         for i, col in enumerate(cols):
             L = x0 + 16 + i * col_w
             R = L + col_w - (16 if len(cols) > 1 else 0)
             yy = y0 + 64
             for name, rows in col:
-                self.text(L, yy, name[:30].upper(), 12, self.t["accent"], "bold")
+                self.text(L, yy, name[:chars].upper(), 12, self.t["accent"], "bold")
                 yy += 22
                 self.c.create_line(L, yy, R, yy, fill=self.t["edge"])
                 yy += 10
                 for label, val, pct in rows:
                     if yy > y1 - 30:
                         break
-                    self.text(L, yy, label[:22], 13)
+                    self.text(L, yy, label[:max(6, chars - len(val) - 2)], 13)
                     self.text(R, yy, val, 15, anchor="ne")
                     yy += 28
                     if pct is not None:
