@@ -41,7 +41,7 @@ DEFAULTS = {"order": SECTIONS,
                      "media": True, "claude": False, "notes": False},
             "processes": 8, "hidden_devices": [], "media": {"path": "", "fit": "cover"},
             "theme": DEFAULT_THEME, "title": "", "items": [], "notes_height": 300,
-            "orientation": "auto", "city": ""}
+            "orientation": "auto", "city": "", "frame": "chamfer", "gap": GAP}
 # The 5.5" USB panel (960x540) has its own settings file; it draws as an image, not a window.
 SMALL_PATH = os.path.join(DATA_DIR, "custom_small.json")
 SMALL_DEFAULTS = {"processes": 5, "orientation": "landscape", "flip": False}
@@ -124,6 +124,21 @@ def flow_columns(devices, col_h):
     return cols
 
 
+FRAMES = ("chamfer", "rounded", "line", "none")
+
+
+def rounded_rect(x0, y0, x1, y1, r, steps=6):
+    """Polygon points for a rounded rectangle (plain polygons work in both Tk and PilCanvas)."""
+    import math
+    r = min(r, (x1 - x0) / 2, (y1 - y0) / 2)
+    pts = []
+    for cx, cy, a0 in ((x1 - r, y0 + r, -90), (x1 - r, y1 - r, 0), (x0 + r, y1 - r, 90), (x0 + r, y0 + r, 180)):
+        for i in range(steps + 1):
+            a = math.radians(a0 + 90 * i / steps)
+            pts += [cx + r * math.cos(a), cy + r * math.sin(a)]
+    return pts
+
+
 MIN_COL_W = 220
 
 
@@ -149,6 +164,8 @@ def fit_columns(devices, width, col_h):
 
 
 class Dashboard:
+    frame, gap = "chamfer", GAP  # per-screen settings, refreshed by draw_frame()
+
     def __init__(self, root, mon):
         self.root = root
         self.mon = None
@@ -193,13 +210,19 @@ class Dashboard:
             self.c.create_rectangle(end - 3, y - 2, end, y + h + 2, fill=self.t["fg"], width=0)  # LED-like tip
 
     def card(self, box, title="", icon=None):
-        """Chamfered panel echoing the angular fan frames, with accent corner ticks and a line icon."""
+        """A section's panel in the chosen frame style:
+        chamfer (angular, accent corner ticks) · rounded · line (title + underline only) · none."""
         x0, y0, x1, y1 = box
-        c, a = CHAMFER, self.t["accent"]
-        pts = [x0 + c, y0, x1, y0, x1, y1 - c, x1 - c, y1, x0, y1, x0, y0 + c]
-        self.c.create_polygon(pts, fill=self.t["card"], outline=self.t["edge"], width=1)
-        self.c.create_line(x0, y0 + c + 28, x0, y0 + c, x0 + c, y0, x0 + c + 28, y0, fill=a, width=2)
-        self.c.create_line(x1, y1 - c - 28, x1, y1 - c, x1 - c, y1, x1 - c - 28, y1, fill=a, width=2)
+        c, a, style = CHAMFER, self.t["accent"], getattr(self, "frame", "chamfer")
+        if style == "chamfer":
+            pts = [x0 + c, y0, x1, y0, x1, y1 - c, x1 - c, y1, x0, y1, x0, y0 + c]
+            self.c.create_polygon(pts, fill=self.t["card"], outline=self.t["edge"], width=1)
+            self.c.create_line(x0, y0 + c + 28, x0, y0 + c, x0 + c, y0, x0 + c + 28, y0, fill=a, width=2)
+            self.c.create_line(x1, y1 - c - 28, x1, y1 - c, x1 - c, y1, x1 - c - 28, y1, fill=a, width=2)
+        elif style == "rounded":
+            self.c.create_polygon(rounded_rect(x0, y0, x1, y1, 18), fill=self.t["card"], outline=self.t["edge"], width=1)
+        elif style == "line" and title:
+            self.c.create_line(x0 + 16, y0 + 48, x1 - 16, y0 + 48, fill=self.t["edge"], width=1)
         if title and icon:
             icons.draw(self.c, icon, x0 + 16, y0 + 18, 22, a)
             self.text(x0 + 48, y0 + 18, title, 15, weight="bold")
@@ -380,14 +403,15 @@ class Dashboard:
         self.card(box, "NETWORK", "net")
         now = stats.now()
         down, up = now.get("down", 0), now.get("up", 0)
-        mid = (L + R) / 2
+        narrow = R - L < 260  # side by side needs room; otherwise stack upload under download
+        ux, uy = (L, y0 + 112) if narrow else ((L + R) / 2, y0 + 56)
         self.text(L, y0 + 56, "↓ DOWNLOAD", 11, self.t["dim"])
         self.text(L, y0 + 74, stats.fmt_rate(down), 20, weight="bold")
-        self.text(mid, y0 + 56, "↑ UPLOAD", 11, self.t["dim"])
-        self.text(mid, y0 + 74, stats.fmt_rate(up), 20, self.t["accent"], "bold")
+        self.text(ux, uy, "↑ UPLOAD", 11, self.t["dim"])
+        self.text(ux, uy + 18, stats.fmt_rate(up), 20, self.t["accent"], "bold")
         dh, uh = stats.history("down"), stats.history("up")
         top = max([1024 * 64] + dh + uh)  # never zoom in below 64 KB/s, or noise looks like traffic
-        gy0, gy1 = y0 + 116, y1 - 16
+        gy0, gy1 = (y0 + 172 if narrow else y0 + 116), y1 - 16
         self.spark(L, gy0, R, gy1, dh, top, self.t["fg"])
         self.spark(L, gy0, R, gy1, uh, top, self.t["accent"])
 
@@ -495,7 +519,7 @@ class Dashboard:
         cross = (self.h if self.horizontal else self.w) - 2 * MARGIN
         sizes = {s: getattr(self, f"size_{s}")(cfg, cross) for s in shown if s != "media"}
         if "media" in shown:
-            sizes["media"] = max(0, main - sum(sizes.values()) - GAP * (len(shown) - 1))
+            sizes["media"] = max(0, main - sum(sizes.values()) - self.gap * (len(shown) - 1))
         out, pos, end = [], MARGIN, MARGIN + main
         for s in shown:
             size = min(sizes[s], end - pos)  # out of room: clip rather than overlap
@@ -504,13 +528,15 @@ class Dashboard:
                     out.append((s, (pos, MARGIN, pos + size, MARGIN + cross)))
                 else:
                     out.append((s, (MARGIN - 2, pos, MARGIN - 2 + cross + 4, pos + size)))
-            pos += size + GAP
+            pos += size + self.gap
         return out
 
     def draw_frame(self, cfg):
         """Draw every shown section; shared by the Tk window and the image renderer."""
         try:
             self.t = {**DEFAULT_THEME, **cfg["theme"]}
+            self.frame = cfg.get("frame") if cfg.get("frame") in FRAMES else "chamfer"
+            self.gap = max(0, min(60, int(cfg.get("gap", GAP))))
             self.c.configure(bg=self.t["bg"])
             self.c.delete("all")
             boxes = self.layout(cfg)

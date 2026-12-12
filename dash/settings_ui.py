@@ -26,6 +26,8 @@ NAMES = {"clock": "Clock & weather", "ram": "Memory", "hw": "Hardware", "graphs"
 COLOR_NAMES = {"accent": "Accent", "bg": "Background", "card": "Card", "fg": "Text", "dim": "Muted text",
                "edge": "Border", "track": "Bar track", "warn": "Warning", "bad": "Critical"}
 PRESETS = {
+    "Minimal": {"accent": "#f2f2f3", "fg": "#f2f2f3", "dim": "#8b8b90", "edge": "#232326", "track": "#1c1c1e",
+                "card": "#0e0e0f", "bg": "#000000", "warn": "#d9a441", "bad": "#e5484d"},
     "Cyan ROG": dash.DEFAULT_THEME,
     "ROG Red": {"accent": "#ff2a3d", "edge": "#4b1218", "track": "#2a0e12", "card": "#100607", "bg": "#070304"},
     "Purple": {"accent": "#b46bff", "edge": "#33204b", "track": "#1c1229", "card": "#0c0812", "bg": "#060409"},
@@ -34,8 +36,9 @@ PRESETS = {
 }
 
 # window palette (same family as the LCD)
-WIN, SIDE, CARD, BORDER = "#070c10", "#0a1217", "#0e171d", "#16303a"
-FG, DIM, ACC, ACC_DARK, HOVER = "#e8f8fb", "#6f8c95", "#2ee6f2", "#0d3a40", "#13262e"
+# minimalist window palette: neutral greys, white as the only accent
+WIN, SIDE, CARD, BORDER = "#0b0b0c", "#0f0f10", "#141416", "#232326"
+FG, DIM, ACC, ACC_DARK, HOVER = "#f2f2f3", "#8b8b90", "#f2f2f3", "#2a2a2d", "#1c1c1e"
 PAGES = [("layout", "Layout", "▤"), ("media", "Video", "▶"), ("colors", "Colors", "◐"),
          ("devices", "Devices", "▣"), ("notes", "Notes", "✎"), ("lighting", "Lighting", "✦")]
 RGB_TYPES = {"MOTHERBOARD": "Motherboard", "GPU": "Graphics card", "DRAM": "Memory", "COOLER": "Cooler",
@@ -134,8 +137,8 @@ class Settings:
         ctk.CTkLabel(side, text="SCREEN", font=font(10, "bold", num=True), text_color=DIM).pack(anchor="w", padx=22)
         self.screen_var = tk.StringVar(value=self.screens[screen]["label"])
         ctk.CTkSegmentedButton(side, values=[v["label"] for v in self.screens.values()], variable=self.screen_var,
-                               font=font(13, "bold", num=True), height=34, corner_radius=10, fg_color="#0b1419",
-                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b1419",
+                               font=font(13, "bold", num=True), height=34, corner_radius=10, fg_color="#0b0b0c",
+                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b0b0c",
                                unselected_hover_color=HOVER, text_color=FG,
                                command=self.switch_screen).pack(fill="x", padx=14, pady=(4, 14))
         info = self.screens[screen]
@@ -161,7 +164,7 @@ class Settings:
         self.update_info = None
         threading.Thread(target=self._check_quietly, daemon=True).start()
         ctk.CTkButton(bottom, text="Save", height=44, corner_radius=12, font=font(15, "bold"),
-                      fg_color=ACC, hover_color="#22c4cf", text_color="#031014", command=self.apply).pack(fill="x")
+                      fg_color=ACC, hover_color="#d4d4d6", text_color="#0b0b0c", command=self.apply).pack(fill="x")
         ctk.CTkButton(bottom, text="Reset", height=34, corner_radius=10, font=font(12),
                       fg_color="transparent", border_width=1, border_color=BORDER, hover_color=HOVER,
                       text_color=DIM, command=self.reset).pack(fill="x", pady=(8, 0))
@@ -196,7 +199,7 @@ class Settings:
 
     def switch(self, parent, text, var):
         return ctk.CTkSwitch(parent, text=text, variable=var, font=font(14), text_color=FG, progress_color=ACC,
-                             button_color=FG, button_hover_color="#ffffff", fg_color="#22343c")
+                             button_color="#6e6e73", button_hover_color="#9a9aa0", fg_color="#2a2a2d")  # grey knob: visible on the white "on" track
 
     def slider_row(self, parent, label, var, lo, hi, steps):
         row = ctk.CTkFrame(parent, fg_color="transparent")
@@ -207,7 +210,7 @@ class Settings:
         val = ctk.CTkLabel(top, text=str(var.get()), font=font(16, "bold", num=True), text_color=ACC)
         val.pack(side="right")
         ctk.CTkSlider(row, from_=lo, to=hi, number_of_steps=steps, variable=var, progress_color=ACC,
-                      button_color=FG, button_hover_color="#ffffff", fg_color="#22343c",
+                      button_color=FG, button_hover_color="#ffffff", fg_color="#2a2a2d",
                       command=lambda v: val.configure(text=str(int(v)))).pack(fill="x", pady=(8, 0))
 
     # ── pages ───────────────────────────────────────────────────────
@@ -219,8 +222,8 @@ class Settings:
             now = "portrait" if self.screen == "9.16in" else "landscape"
         self.orient = tk.StringVar(value="Horizontal" if now == "landscape" else "Vertical")
         ctk.CTkSegmentedButton(o, values=list(ORIENT), variable=self.orient, font=font(13), height=36,
-                               corner_radius=10, fg_color="#0b1419", selected_color=ACC_DARK,
-                               selected_hover_color=ACC_DARK, unselected_color="#0b1419",
+                               corner_radius=10, fg_color="#0b0b0c", selected_color=ACC_DARK,
+                               selected_hover_color=ACC_DARK, unselected_color="#0b0b0c",
                                unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 6))
         size = self.screens[self.screen]["sizes"]
         ctk.CTkLabel(o, text=f"Vertical: {size[0]}, sections stack top to bottom. Horizontal: {size[1]}, sections side by side.",
@@ -232,10 +235,21 @@ class Settings:
             ctk.CTkFrame(o, height=6, fg_color="transparent").pack()
         wc = self.card(p, "Weather")
         self.city = tk.StringVar(value=self.cfg.get("city", ""))
-        ctk.CTkEntry(wc, textvariable=self.city, height=36, corner_radius=10, font=font(14), fg_color="#0b1419",
+        ctk.CTkEntry(wc, textvariable=self.city, height=36, corner_radius=10, font=font(14), fg_color="#0b0b0c",
                      border_color=BORDER, text_color=FG, placeholder_text="City, e.g. Tbilisi").pack(fill="x", padx=20)
         ctk.CTkLabel(wc, text="Shown in the Clock & weather section (open-meteo.com, no account needed).",
                      font=font(12), text_color=DIM).pack(anchor="w", padx=20, pady=(6, 16))
+        fc = self.card(p, "Frames & spacing")
+        names = {"Cut corners": "chamfer", "Rounded": "rounded", "Lines": "line", "None": "none"}
+        self.frame_names = names
+        cur = next((k for k, v in names.items() if v == self.cfg.get("frame", "chamfer")), "Cut corners")
+        self.frame_var = tk.StringVar(value=cur)
+        ctk.CTkSegmentedButton(fc, values=list(names), variable=self.frame_var, font=font(13), height=34,
+                               corner_radius=8, fg_color="#0b0b0c", selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
+                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG
+                               ).pack(anchor="w", padx=20, pady=(4, 10))
+        self.gap_var = tk.IntVar(value=int(self.cfg.get("gap", dash.GAP)))
+        self.slider_row(fc, "Space between sections (px)", self.gap_var, 0, 40, 20)
         c = self.card(p, "Sections")
         self.rows = ctk.CTkFrame(c, fg_color="transparent")
         self.rows.pack(fill="x", padx=12, pady=(0, 12))
@@ -252,13 +266,13 @@ class Settings:
             w.destroy()
         order = self.cfg["order"]
         for i, sec in enumerate(order):
-            r = ctk.CTkFrame(self.rows, fg_color="#0b1419", corner_radius=10)
+            r = ctk.CTkFrame(self.rows, fg_color="#0b0b0c", corner_radius=10)
             r.pack(fill="x", pady=4)
             ctk.CTkLabel(r, text=f"{i + 1:02d}", font=font(13, "bold", num=True), text_color=DIM, width=34).pack(side="left", padx=(12, 4), pady=10)
             self.switch(r, NAMES[sec], self.show_vars[sec]).pack(side="left", padx=6)
             for sym, d in (("↓", 1), ("↑", -1)):
                 ctk.CTkButton(r, text=sym, width=34, height=30, corner_radius=8, font=font(14, "bold"),
-                              fg_color="#13232a", hover_color=ACC_DARK, text_color=ACC,
+                              fg_color="#1c1c1e", hover_color=ACC_DARK, text_color=ACC,
                               state="normal" if 0 <= i + d < len(order) else "disabled",
                               command=lambda i=i, d=d: self.move(i, d)).pack(side="right", padx=(0, 8))
 
@@ -272,26 +286,26 @@ class Settings:
         m = self.cfg["media"]
         self.media_path = tk.StringVar(value=m.get("path", ""))
         c = self.card(p, "Now playing")
-        self.thumb = ctk.CTkLabel(c, text="", width=420, height=236, fg_color="#050a0d", corner_radius=12)
+        self.thumb = ctk.CTkLabel(c, text="", width=420, height=236, fg_color="#050505", corner_radius=12)
         self.thumb.pack(anchor="w", padx=20, pady=(4, 8))
         self.media_name = ctk.CTkLabel(c, text="", font=font(13), text_color=FG)
         self.media_name.pack(anchor="w", padx=20)
         btns = ctk.CTkFrame(c, fg_color="transparent")
         btns.pack(anchor="w", padx=20, pady=(12, 8))
         ctk.CTkButton(btns, text="Choose file…", height=38, corner_radius=10, font=font(14, "bold"),
-                      fg_color=ACC, hover_color="#22c4cf", text_color="#031014", command=self.pick_media).pack(side="left")
+                      fg_color=ACC, hover_color="#d4d4d6", text_color="#0b0b0c", command=self.pick_media).pack(side="left")
         ctk.CTkButton(btns, text="Remove", height=38, corner_radius=10, font=font(13), fg_color="transparent",
                       border_width=1, border_color=BORDER, hover_color=HOVER, text_color=DIM,
                       command=lambda: self.set_media("")).pack(side="left", padx=10)
-        self.progress = ctk.CTkProgressBar(c, progress_color=ACC, fg_color="#22343c", height=6)
+        self.progress = ctk.CTkProgressBar(c, progress_color=ACC, fg_color="#2a2a2d", height=6)
         self.progress.set(0)
         self.progress.pack(fill="x", padx=20, pady=(4, 18))
         c2 = self.card(p, "Fit")
         self.fit = tk.StringVar(value={"cover": "Fill", "contain": "Fit whole"}[m.get("fit", "cover")])
         ctk.CTkSegmentedButton(c2, values=["Fill", "Fit whole"], variable=self.fit,
-                               font=font(13), height=36, corner_radius=10, fg_color="#0b1419",
+                               font=font(13), height=36, corner_radius=10, fg_color="#0b0b0c",
                                selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
-                               unselected_color="#0b1419", unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 18))
+                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 18))
         ctk.CTkLabel(p, text="MP4 · MOV · AVI · MKV · WEBM · GIF · PNG · JPG — large videos are shrunk once for the LCD.",
                      font=font(12), text_color=DIM).pack(anchor="w")
         self.set_media(self.media_path.get())
@@ -393,7 +407,7 @@ class Settings:
         names += [n for n in hidden if n not in names]
         self.dev_vars = {n: tk.BooleanVar(value=n not in hidden) for n in names}
         for n, v in self.dev_vars.items():
-            r = ctk.CTkFrame(c, fg_color="#0b1419", corner_radius=10)
+            r = ctk.CTkFrame(c, fg_color="#0b0b0c", corner_radius=10)
             r.pack(fill="x", padx=12, pady=4)
             self.switch(r, n, v).pack(side="left", padx=14, pady=10)
         if not names:
@@ -404,10 +418,10 @@ class Settings:
         self.header(p, "Notes", "Your own text on the screen — enable it in Layout")
         c = self.card(p, "Title")
         self.title = tk.StringVar(value=self.cfg.get("title", ""))
-        ctk.CTkEntry(c, textvariable=self.title, height=38, corner_radius=10, font=font(14), fg_color="#0b1419",
+        ctk.CTkEntry(c, textvariable=self.title, height=38, corner_radius=10, font=font(14), fg_color="#0b0b0c",
                      border_color=BORDER, text_color=FG).pack(fill="x", padx=20, pady=(0, 18))
         c2 = self.card(p, "Text — one item per line")
-        self.notes = ctk.CTkTextbox(c2, height=260, corner_radius=10, font=font(14), fg_color="#0b1419",
+        self.notes = ctk.CTkTextbox(c2, height=260, corner_radius=10, font=font(14), fg_color="#0b0b0c",
                                     border_color=BORDER, border_width=1, text_color=FG)
         self.notes.pack(fill="x", padx=20, pady=(0, 18))
         lines = [it if isinstance(it, str) else it.get("text", "") for it in self.cfg.get("items") or []]
@@ -429,6 +443,8 @@ class Settings:
         cfg["theme"] = self.colors
         cfg["orientation"] = ORIENT[self.orient.get()]
         cfg["city"] = self.city.get().strip()
+        cfg["frame"] = self.frame_names[self.frame_var.get()]
+        cfg["gap"] = int(self.gap_var.get())
         if self.small:
             cfg["flip"] = self.flip.get()
         cfg["hidden_devices"] = [n for n, v in self.dev_vars.items() if not v.get()]
@@ -479,7 +495,7 @@ class Settings:
         row.pack(fill="x", padx=20, pady=(4, 16))
         for label, kind in (("Apply to all", "static"), ("Match LCD accent", "accent"), ("Rainbow", "rainbow"), ("All off", "off")):
             ctk.CTkButton(row, text=label, height=36, corner_radius=10, font=font(13),
-                          fg_color=ACC if kind == "static" else "#13232a", text_color="#031014" if kind == "static" else FG,
+                          fg_color=ACC if kind == "static" else "#1c1c1e", text_color="#0b0b0c" if kind == "static" else FG,
                           hover_color=ACC_DARK, command=lambda k=kind: self._rgb_all_do(k)).pack(side="left", padx=(0, 10))
         self.rgb_cards = {}
         for d in devs:
@@ -504,11 +520,11 @@ class Settings:
                 b.pack(side="left", padx=(0, 6))
             if len(state["colors"]) < 8:
                 ctk.CTkButton(sw_row, text="+", width=30, height=30, corner_radius=15, font=font(15, "bold"),
-                              fg_color="#13232a", hover_color=ACC_DARK, text_color=ACC,
+                              fg_color="#1c1c1e", hover_color=ACC_DARK, text_color=ACC,
                               command=add).pack(side="left", padx=(0, 6))
             if len(state["colors"]) > (0 if allow_empty else 1):
                 ctk.CTkButton(sw_row, text="−", width=30, height=30, corner_radius=15, font=font(15, "bold"),
-                              fg_color="#13232a", hover_color=ACC_DARK, text_color=DIM,
+                              fg_color="#1c1c1e", hover_color=ACC_DARK, text_color=DIM,
                               command=remove).pack(side="left")
 
         def pick(i):
@@ -528,8 +544,8 @@ class Settings:
             redraw()
 
         ctk.CTkSegmentedButton(box, values=["Solid", "Segments", "Gradient", "Alternate"], variable=state["pattern"],
-                               font=font(12), height=30, corner_radius=8, fg_color="#0b1419",
-                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b1419",
+                               font=font(12), height=30, corner_radius=8, fg_color="#0b0b0c",
+                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b0b0c",
                                unselected_hover_color=HOVER, text_color=FG).pack(side="right")
         redraw()
 
@@ -547,16 +563,16 @@ class Settings:
               "brightness": tk.IntVar(value=int(saved.get("brightness", 100))),
               "zones": {}, "sizes": {}}
         ctk.CTkOptionMenu(top, values=d["modes"], variable=ui["mode"], width=180, font=font(13),
-                          fg_color="#0b1419", button_color=ACC_DARK, button_hover_color=HOVER,
+                          fg_color="#0b0b0c", button_color=ACC_DARK, button_hover_color=HOVER,
                           dropdown_fg_color=CARD, command=lambda _v, k=d["key"]: self._rgb_refresh(k)).pack(side="left")
         ctk.CTkButton(top, text="Apply", width=90, height=32, corner_radius=10, font=font(13, "bold"), fg_color=ACC,
-                      hover_color="#22c4cf", text_color="#031014",
+                      hover_color="#d4d4d6", text_color="#0b0b0c",
                       command=lambda k=d["key"]: self._rgb_apply(k)).pack(side="right")
         self._color_editor(c, ui)
         ui["sliders"] = ctk.CTkFrame(c, fg_color="transparent", height=4)  # empty CTkFrames default to 200 px
         ui["sliders"].pack(fill="x", padx=8)
         if len(d["zones"]) > 1:
-            zc = ctk.CTkFrame(c, fg_color="#0b1419", corner_radius=10)
+            zc = ctk.CTkFrame(c, fg_color="#0b0b0c", corner_radius=10)
             zc.pack(fill="x", padx=20, pady=(6, 16))
             ctk.CTkLabel(zc, text="ZONES — own colors per zone (empty = same as device) · LED count for ARGB headers",
                          font=font(10, "bold", num=True), text_color=ACC).pack(anchor="w", padx=12, pady=(8, 2))
@@ -663,7 +679,7 @@ class Settings:
         if url and updater.is_newer(tag):
             self.update_info = (tag, url)
             self.root.after(0, lambda: self.update_btn.configure(text=f"Update to {tag}", fg_color=ACC,
-                                                                   text_color="#031014", hover_color="#22c4cf"))
+                                                                   text_color="#0b0b0c", hover_color="#d4d4d6"))
 
     def check_update(self):
         self.flash("Checking for updates…")
