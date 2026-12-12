@@ -473,26 +473,65 @@ class Settings:
         self.rgb_data.setdefault("devices", {})
         self.rgb_status.configure(text=f"{len(devs)} device(s) found by OpenRGB · changes apply live and are kept after a restart")
         allc = self.card(self.rgb_area, "All devices")
+        self.rgb_all = {"colors": [self.colors.get("accent", "#2ee6f2")], "pattern": tk.StringVar(value="Solid")}
+        self._color_editor(allc, self.rgb_all)
         row = ctk.CTkFrame(allc, fg_color="transparent")
-        row.pack(fill="x", padx=20, pady=(0, 16))
-        self.rgb_all = tk.StringVar(value=self.colors.get("accent", "#2ee6f2"))
-        sw = ctk.CTkButton(row, text="", width=40, height=36, corner_radius=18, border_width=2, border_color=BORDER,
-                           fg_color=self.rgb_all.get(), hover_color=self.rgb_all.get())
-        sw.configure(command=lambda: self._pick_into(self.rgb_all, sw))
-        sw.pack(side="left")
-        for label, kind in (("Apply color", "static"), ("Match LCD accent", "accent"), ("Rainbow", "rainbow"), ("All off", "off")):
+        row.pack(fill="x", padx=20, pady=(4, 16))
+        for label, kind in (("Apply to all", "static"), ("Match LCD accent", "accent"), ("Rainbow", "rainbow"), ("All off", "off")):
             ctk.CTkButton(row, text=label, height=36, corner_radius=10, font=font(13),
                           fg_color=ACC if kind == "static" else "#13232a", text_color="#031014" if kind == "static" else FG,
-                          hover_color=ACC_DARK, command=lambda k=kind, s=sw: self._rgb_all_do(k, s)).pack(side="left", padx=(10, 0))
+                          hover_color=ACC_DARK, command=lambda k=kind: self._rgb_all_do(k)).pack(side="left", padx=(0, 10))
         self.rgb_cards = {}
         for d in devs:
             self._rgb_device_card(d)
 
-    def _pick_into(self, var, button):
-        c = colorchooser.askcolor(color=var.get(), title="Color")[1]
-        if c:
-            var.set(c)
-            button.configure(fg_color=c, hover_color=c)
+    def _color_editor(self, parent, state, allow_empty=False):
+        """Swatches (click to change, + / − to add or remove) and a pattern picker for a colors list."""
+        box = ctk.CTkFrame(parent, fg_color="transparent")
+        box.pack(fill="x", padx=20, pady=(2, 4))
+        sw_row = ctk.CTkFrame(box, fg_color="transparent")
+        sw_row.pack(side="left")
+
+        def redraw():
+            for w in sw_row.winfo_children():
+                w.destroy()
+            if not state["colors"] and allow_empty:
+                ctk.CTkLabel(sw_row, text="same as device", font=font(12), text_color=DIM).pack(side="left", padx=(0, 8))
+            for i, col in enumerate(state["colors"]):
+                b = ctk.CTkButton(sw_row, text="", width=30, height=30, corner_radius=15, border_width=2,
+                                  border_color=BORDER, fg_color=col, hover_color=col)
+                b.configure(command=lambda i=i: pick(i))
+                b.pack(side="left", padx=(0, 6))
+            if len(state["colors"]) < 8:
+                ctk.CTkButton(sw_row, text="+", width=30, height=30, corner_radius=15, font=font(15, "bold"),
+                              fg_color="#13232a", hover_color=ACC_DARK, text_color=ACC,
+                              command=add).pack(side="left", padx=(0, 6))
+            if len(state["colors"]) > (0 if allow_empty else 1):
+                ctk.CTkButton(sw_row, text="−", width=30, height=30, corner_radius=15, font=font(15, "bold"),
+                              fg_color="#13232a", hover_color=ACC_DARK, text_color=DIM,
+                              command=remove).pack(side="left")
+
+        def pick(i):
+            c = colorchooser.askcolor(color=state["colors"][i], title="Color")[1]
+            if c:
+                state["colors"][i] = c
+                redraw()
+
+        def add():
+            c = colorchooser.askcolor(color=state["colors"][-1] if state["colors"] else "#2ee6f2", title="Add a color")[1]
+            if c:
+                state["colors"].append(c)
+                redraw()
+
+        def remove():
+            state["colors"].pop()
+            redraw()
+
+        ctk.CTkSegmentedButton(box, values=["Solid", "Segments", "Gradient", "Alternate"], variable=state["pattern"],
+                               font=font(12), height=30, corner_radius=8, fg_color="#0b1419",
+                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b1419",
+                               unselected_hover_color=HOVER, text_color=FG).pack(side="right")
+        redraw()
 
     def _rgb_device_card(self, d):
         import rgb
@@ -502,45 +541,45 @@ class Settings:
         top = ctk.CTkFrame(c, fg_color="transparent")
         top.pack(fill="x", padx=20, pady=(8, 4))
         ui = {"mode": tk.StringVar(value=saved.get("mode") or d["active"]),
-              "color": tk.StringVar(value=saved.get("color") or "#2ee6f2"),
+              "colors": rgb.colors_of(saved) or ["#2ee6f2"],
+              "pattern": tk.StringVar(value=(saved.get("pattern") or "solid").title()),
               "speed": tk.IntVar(value=int(saved.get("speed", 50))),
               "brightness": tk.IntVar(value=int(saved.get("brightness", 100))),
               "zones": {}, "sizes": {}}
         ctk.CTkOptionMenu(top, values=d["modes"], variable=ui["mode"], width=180, font=font(13),
                           fg_color="#0b1419", button_color=ACC_DARK, button_hover_color=HOVER,
                           dropdown_fg_color=CARD, command=lambda _v, k=d["key"]: self._rgb_refresh(k)).pack(side="left")
-        sw = ctk.CTkButton(top, text="", width=40, height=32, corner_radius=16, border_width=2, border_color=BORDER,
-                           fg_color=ui["color"].get(), hover_color=ui["color"].get())
-        sw.configure(command=lambda: self._pick_into(ui["color"], sw))
-        sw.pack(side="left", padx=12)
         ctk.CTkButton(top, text="Apply", width=90, height=32, corner_radius=10, font=font(13, "bold"), fg_color=ACC,
                       hover_color="#22c4cf", text_color="#031014",
                       command=lambda k=d["key"]: self._rgb_apply(k)).pack(side="right")
+        self._color_editor(c, ui)
         ui["sliders"] = ctk.CTkFrame(c, fg_color="transparent", height=4)  # empty CTkFrames default to 200 px
         ui["sliders"].pack(fill="x", padx=8)
         if len(d["zones"]) > 1:
             zc = ctk.CTkFrame(c, fg_color="#0b1419", corner_radius=10)
             zc.pack(fill="x", padx=20, pady=(6, 16))
-            ctk.CTkLabel(zc, text="ZONES — own color per zone; LED count for ARGB headers",
+            ctk.CTkLabel(zc, text="ZONES — own colors per zone (empty = same as device) · LED count for ARGB headers",
                          font=font(10, "bold", num=True), text_color=ACC).pack(anchor="w", padx=12, pady=(8, 2))
             for z in d["zones"]:
-                zr = ctk.CTkFrame(zc, fg_color="transparent")
-                zr.pack(fill="x", padx=12, pady=3)
-                zv = tk.StringVar(value=(saved.get("zones") or {}).get(z["name"], ""))
-                zsw = ctk.CTkButton(zr, text="" if zv.get() else "—", width=30, height=26, corner_radius=13,
-                                    border_width=2, border_color=BORDER, fg_color=zv.get() or "#0b1419",
-                                    hover_color=zv.get() or HOVER, text_color=DIM)
-                zsw.configure(command=lambda v=zv, b=zsw: (self._pick_into(v, b), b.configure(text="")))
-                zsw.pack(side="left")
-                ctk.CTkLabel(zr, text=f"{z['name']}", font=font(13), text_color=FG).pack(side="left", padx=10)
-                ui["zones"][z["name"]] = zv
+                zs = (saved.get("zones") or {}).get(z["name"]) or {}
+                if isinstance(zs, str):
+                    zs = {"colors": [zs]}
+                head = ctk.CTkFrame(zc, fg_color="transparent")
+                head.pack(fill="x", padx=12, pady=(6, 0))
+                ctk.CTkLabel(head, text=f"{z['name']}", font=font(13, "bold"), text_color=FG).pack(side="left")
+                zstate = {"colors": list(zs.get("colors") or []),
+                          "pattern": tk.StringVar(value=(zs.get("pattern") or ui["pattern"].get()).title())}
                 if "addressable" in z["name"].lower():
                     nv = tk.StringVar(value=str((saved.get("sizes") or {}).get(z["name"], z["leds"])))
-                    ctk.CTkLabel(zr, text="LEDs", font=font(12), text_color=DIM).pack(side="right")
-                    ctk.CTkEntry(zr, textvariable=nv, width=60, height=26, font=font(12), fg_color=CARD,
+                    ctk.CTkLabel(head, text="LEDs", font=font(12), text_color=DIM).pack(side="right")
+                    ctk.CTkEntry(head, textvariable=nv, width=60, height=26, font=font(12), fg_color=CARD,
                                  border_color=BORDER).pack(side="right", padx=6)
                     ui["sizes"][z["name"]] = nv
+                self._color_editor(zc, zstate, allow_empty=True)
+                ui["zones"][z["name"]] = zstate
             ctk.CTkFrame(zc, height=6, fg_color="transparent").pack()
+        else:
+            ctk.CTkFrame(c, height=12, fg_color="transparent").pack()
         self.rgb_cards[d["key"]] = ui
         self._rgb_refresh(d["key"])
 
@@ -558,13 +597,11 @@ class Settings:
 
     def _rgb_cfg(self, key):
         ui = self.rgb_cards[key]
-        sizes = {}
-        for z, v in ui["sizes"].items():
-            if v.get().strip().isdigit():
-                sizes[z] = int(v.get())
-        return {"mode": ui["mode"].get(), "color": ui["color"].get(), "speed": ui["speed"].get(),
-                "brightness": ui["brightness"].get(), "sizes": sizes,
-                "zones": {z: v.get() for z, v in ui["zones"].items() if v.get()}}
+        sizes = {z: int(v.get()) for z, v in ui["sizes"].items() if v.get().strip().isdigit()}
+        return {"mode": ui["mode"].get(), "colors": list(ui["colors"]), "pattern": ui["pattern"].get().lower(),
+                "speed": ui["speed"].get(), "brightness": ui["brightness"].get(), "sizes": sizes,
+                "zones": {z: {"colors": list(s["colors"]), "pattern": s["pattern"].get().lower()}
+                          for z, s in ui["zones"].items() if s["colors"]}}
 
     def _rgb_apply(self, key, cfg=None):
         import rgb
@@ -577,21 +614,23 @@ class Settings:
         except Exception as e:
             messagebox.showerror("Lighting", f"{type(e).__name__}: {e}")
 
-    def _rgb_all_do(self, kind, swatch):
+    def _rgb_all_do(self, kind):
+        import rgb
         if kind == "accent":
-            self.rgb_all.set(self.colors.get("accent", "#2ee6f2"))
-            swatch.configure(fg_color=self.rgb_all.get(), hover_color=self.rgb_all.get())
+            self.rgb_all["colors"][:] = [self.colors.get("accent", "#2ee6f2")]
             kind = "static"
+        keys = rgb.device_keys(self.rgb.devices)
         for key, ui in self.rgb_cards.items():
-            modes = [m.name for m in self.rgb.devices[__import__("rgb").device_keys(self.rgb.devices).index(key)].modes]
+            modes = [m.name for m in self.rgb.devices[keys.index(key)].modes]
             pick = next((m for m in QUICK_MODES[kind] if m in modes), None)
             if not pick:
                 continue
             ui["mode"].set(pick)
             if kind == "static":
-                ui["color"].set(self.rgb_all.get())
-                for zv in ui["zones"].values():
-                    zv.set("")
+                ui["colors"][:] = list(self.rgb_all["colors"])
+                ui["pattern"].set(self.rgb_all["pattern"].get())
+                for zs in ui["zones"].values():
+                    zs["colors"].clear()
             self._rgb_refresh(key)
             self._rgb_apply(key)
         self.flash(f"✓ {kind.title()} on all devices")

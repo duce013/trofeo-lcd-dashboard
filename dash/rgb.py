@@ -100,6 +100,35 @@ def mode_info(mode) -> dict:
             "colors": cm in ("PER_LED", "MODE_SPECIFIC"), "n_colors": getattr(mode, "colors_min", None) or 1}
 
 
+PATTERNS = ("solid", "segments", "gradient", "alternate")
+
+
+def pattern_colors(colors: list[str], n: int, pattern: str) -> list[str]:
+    """Spread several colors over n LEDs: solid / segments (equal blocks) / gradient / alternate."""
+    colors = [c for c in colors if c] or ["#000000"]
+    if n <= 0:
+        return []
+    if pattern == "solid" or len(colors) == 1:
+        return [colors[0]] * n
+    if pattern == "alternate":
+        return [colors[i % len(colors)] for i in range(n)]
+    if pattern == "segments":
+        return [colors[min(len(colors) - 1, i * len(colors) // n)] for i in range(n)]
+    rgbs = [tuple(int(c.lstrip("#")[j:j + 2], 16) for j in (0, 2, 4)) for c in colors]  # gradient
+    out = []
+    for i in range(n):
+        pos = i / max(1, n - 1) * (len(rgbs) - 1)
+        a, t = int(pos), pos - int(pos)
+        b = min(a + 1, len(rgbs) - 1)
+        out.append("#%02x%02x%02x" % tuple(round(rgbs[a][k] + (rgbs[b][k] - rgbs[a][k]) * t) for k in range(3)))
+    return out
+
+
+def colors_of(cfg: dict) -> list[str]:
+    """Color list from a device/zone setting; older files stored a single 'color'."""
+    return list(cfg.get("colors") or ([cfg["color"]] if cfg.get("color") else []))
+
+
 def scale(pct, rng):
     """0-100 % from the settings window -> the device's own value for that mode."""
     lo, hi = rng
@@ -147,14 +176,23 @@ class Rgb:
             mode.speed = scale(cfg["speed"], info["speed"])
         if cfg.get("brightness") is not None and info["brightness"]:
             mode.brightness = scale(cfg["brightness"], info["brightness"])
-        if cfg.get("color") and info["mode_colors"]:
-            mode.colors = [hex_to_rgb(cfg["color"])] * max(1, info["n_colors"])
+        colors = colors_of(cfg)
+        if colors and info["mode_colors"]:  # effects with their own color slots (e.g. RAM Color Pulse)
+            k = max(1, info["n_colors"])
+            mode.colors = [hex_to_rgb(colors[i % len(colors)]) for i in range(k)]
         d.set_mode(mode)
-        if not cfg.get("color") or not info["per_led"]:
+        if not colors or not info["per_led"]:
             return
+        pattern = cfg.get("pattern") or "solid"
         zones = cfg.get("zones") or {}
-        for z in d.zones:  # per-zone colors when set, else the device color everywhere
-            z.set_color(hex_to_rgb(zones.get(z.name) or cfg["color"]))
+        for z in d.zones:  # a zone's own colors/pattern when set, else the device's
+            zc = zones.get(z.name)
+            if isinstance(zc, str):  # older files: one color per zone
+                zc = {"colors": [zc]}
+            zcolors, zpattern = (colors_of(zc), zc.get("pattern") or pattern) if zc else (colors, pattern)
+            leds = pattern_colors(zcolors or colors, len(z.leds), zpattern)
+            if leds:
+                z.set_colors([hex_to_rgb(c) for c in leds])
 
     def apply_all(self, data: dict) -> int:
         keys, n = device_keys(self.devices), 0
