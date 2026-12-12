@@ -186,6 +186,8 @@ def run():
     import extended_display
     mirror = threading.Thread(target=extended_display.main, daemon=True)
     mirror.start()
+    import small_screen
+    small_screen.start()  # 5.5" USB panel, if one is plugged in; waits quietly otherwise
     if not load_cfg().get("dashboard", True):
         mirror.join()
         return
@@ -212,6 +214,7 @@ def selftest():
         ("display", lambda: __import__("lcd_dashboard").find_panel()),
         ("claude", lambda: __import__("claude_info").snapshot()),
         ("tk", lambda: __import__("tkinter").TkVersion),
+        ("5.5in", lambda: (__import__("small_screen") and __import__("bulk_lcd").BulkLcd.present())),
         ("video", lambda: (lambda m, c: (c["media"]["path"], m.cv2.VideoCapture(c["media"]["path"]).read()[0]))(
             __import__("media"), __import__("lcd_dashboard").load_custom())),
         ("hw", lambda: (__import__("hw_info").snapshot(), __import__("time").sleep(6),

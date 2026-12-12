@@ -79,6 +79,53 @@ def fit_frame(img: Image.Image, w: int, h: int, mode: str) -> Image.Image:
     return r.crop((left, top, left + w, top + h))
 
 
+def fit_bgr(frame, w: int, h: int, mode: str) -> Image.Image:
+    """An OpenCV BGR frame fitted to w x h as a PIL image (cv2 resize is much faster than PIL here)."""
+    fh, fw = frame.shape[:2]
+    if mode == "contain":
+        return fit_frame(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), w, h, "contain")
+    s = max(w / fw, h / fh)
+    r = cv2.resize(frame, (max(w, round(fw * s)), max(h, round(fh * s))), interpolation=cv2.INTER_LINEAR)
+    y0, x0 = (r.shape[0] - h) // 2, (r.shape[1] - w) // 2
+    return Image.fromarray(cv2.cvtColor(r[y0:y0 + h, x0:x0 + w], cv2.COLOR_BGR2RGB))
+
+
+class VideoSource:
+    """Clock-driven frames of a looping video/GIF/image, for renderers without a Tk loop."""
+
+    def __init__(self, path: str):
+        self.path, self.cap, self.still = path, None, None
+        if os.path.splitext(path)[1].lower() in IMAGE_EXT:
+            self.still = Image.open(path).convert("RGB")
+            return
+        self.cap = cv2.VideoCapture(path)
+        self.fps = min(self.cap.get(cv2.CAP_PROP_FPS) or MAX_FPS, MAX_FPS)
+        self.t0, self.shown, self.last = time.perf_counter(), -1, None
+
+    @property
+    def animated(self):
+        return self.cap is not None
+
+    def frame(self, w: int, h: int, mode: str) -> Image.Image | None:
+        if self.still is not None:
+            return fit_frame(self.still, w, h, mode)
+        due = int((time.perf_counter() - self.t0) * self.fps)
+        while self.shown < due:  # skip frames we fell behind on
+            if not self.cap.grab():
+                self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+                self.t0, self.shown, due = time.perf_counter(), -1, 0
+                if not self.cap.grab():
+                    return None
+            self.shown += 1
+            if self.shown == due:
+                self.last = self.cap.retrieve()[1]
+        return None if self.last is None else fit_bgr(self.last, w, h, mode)
+
+    def close(self):
+        if self.cap is not None:
+            self.cap.release()
+
+
 class Player:
     def __init__(self, root, bg="#000000"):
         import tkinter as tk
@@ -149,20 +196,10 @@ class Player:
         self.job = self.root.after(max(1, int(wait)), self._next)
 
     def _paint_bgr(self, frame):
-        """Resize with OpenCV (much faster than PIL at this size), then hand Tk the result."""
         if not self.box:
             return
         _, _, w, h = self.box
-        fh, fw = frame.shape[:2]
-        if (self.fit or "cover") == "cover":
-            s = max(w / fw, h / fh)
-            r = cv2.resize(frame, (max(w, round(fw * s)), max(h, round(fh * s))), interpolation=cv2.INTER_LINEAR)
-            y0, x0 = (r.shape[0] - h) // 2, (r.shape[1] - w) // 2
-            r = r[y0:y0 + h, x0:x0 + w]
-            img = Image.fromarray(cv2.cvtColor(r, cv2.COLOR_BGR2RGB))
-        else:
-            img = fit_frame(Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)), w, h, "contain")
-        self.photo = ImageTk.PhotoImage(img)
+        self.photo = ImageTk.PhotoImage(fit_bgr(frame, w, h, self.fit or "cover"))
         self.label.configure(image=self.photo)
 
     def _paint(self, img):

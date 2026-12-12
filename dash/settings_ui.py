@@ -40,12 +40,16 @@ PAGES = [("layout", "Layout", "▤"), ("media", "Video", "▶"), ("colors", "Col
          ("devices", "Devices", "▣"), ("notes", "Notes", "✎")]
 
 
-def save(cfg):
+SCREENS = {"big": ('9.16"', dash.CUSTOM_PATH), "small": ('5.5"', dash.SMALL_PATH)}
+
+
+def save(cfg, path=None):
+    path = path or dash.CUSTOM_PATH
     os.makedirs(dash.DATA_DIR, exist_ok=True)
-    tmp = dash.CUSTOM_PATH + ".tmp"
+    tmp = path + ".tmp"
     with open(tmp, "w", encoding="utf-8") as f:
         json.dump({k: v for k, v in cfg.items() if k != "error"}, f, ensure_ascii=False, indent=2)
-    os.replace(tmp, dash.CUSTOM_PATH)  # atomic: the dashboard never reads half a file
+    os.replace(tmp, path)  # atomic: the dashboard never reads half a file
 
 
 def font(size=13, weight="normal", num=False):
@@ -71,9 +75,11 @@ def thumbnail(path, size=(420, 236)):
 
 
 class Settings:
-    def __init__(self, root: ctk.CTk):
+    def __init__(self, root: ctk.CTk, screen: str = "big"):
         self.root = root
-        self.cfg = dash.load_custom()
+        self.screen, self.path = screen, SCREENS[screen][1]
+        self.small = screen == "small"
+        self.cfg = dash.load_custom(self.path)
         self.colors = dict(self.cfg["theme"])
         self.show_vars = {s: tk.BooleanVar(value=bool(self.cfg["show"].get(s))) for s in dash.SECTIONS}
         root.title("TrofeoLCD")
@@ -95,7 +101,15 @@ class Settings:
         ctk.CTkLabel(names, text="LCD CONTROL · DUCE", font=font(10, num=True), text_color=DIM).pack(anchor="w")
         if os.path.isfile(LOGO_ICO):  # CTk sets its own icon shortly after start, so set ours after it
             root.after(300, lambda: root.iconbitmap(LOGO_ICO))
-        ctk.CTkFrame(side, height=1, fg_color=BORDER).pack(fill="x", padx=20, pady=22)
+        ctk.CTkFrame(side, height=1, fg_color=BORDER).pack(fill="x", padx=20, pady=(22, 14))
+        ctk.CTkLabel(side, text="SCREEN", font=font(10, "bold", num=True), text_color=DIM).pack(anchor="w", padx=22)
+        self.screen_var = tk.StringVar(value=SCREENS[screen][0])
+        ctk.CTkSegmentedButton(side, values=[v[0] for v in SCREENS.values()], variable=self.screen_var,
+                               font=font(13, "bold", num=True), height=34, corner_radius=10, fg_color="#0b1419",
+                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b1419",
+                               unselected_hover_color=HOVER, text_color=FG,
+                               command=self.switch_screen).pack(fill="x", padx=14, pady=(4, 14))
+        root.title(f"TrofeoLCD — {SCREENS[screen][0]} screen")
         self.nav = {}
         for key, label, icon in PAGES:
             b = ctk.CTkButton(side, text=f"  {icon}   {label}", anchor="w", height=42, corner_radius=10,
@@ -170,14 +184,20 @@ class Settings:
     def page_layout(self, p):
         self.header(p, "Layout", "How the screen is mounted and what it shows")
         o = self.card(p, "Orientation")
-        now = self.current_orientation() or self.cfg.get("orientation", "portrait")
+        now = (None if self.small else self.current_orientation()) or self.cfg.get("orientation", "portrait")
         self.orient = tk.StringVar(value="Horizontal" if now == "landscape" else "Vertical")
         ctk.CTkSegmentedButton(o, values=list(ORIENT), variable=self.orient, font=font(13), height=36,
                                corner_radius=10, fg_color="#0b1419", selected_color=ACC_DARK,
                                selected_hover_color=ACC_DARK, unselected_color="#0b1419",
                                unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 6))
-        ctk.CTkLabel(o, text="Vertical: 462×1920, sections stack top to bottom. Horizontal: 1920×462, sections side by side.",
-                     font=font(12), text_color=DIM).pack(anchor="w", padx=20, pady=(0, 16))
+        size = ("540×960", "960×540") if self.small else ("462×1920", "1920×462")
+        ctk.CTkLabel(o, text=f"Vertical: {size[0]}, sections stack top to bottom. Horizontal: {size[1]}, sections side by side.",
+                     font=font(12), text_color=DIM).pack(anchor="w", padx=20, pady=(0, 10))
+        self.flip = tk.BooleanVar(value=bool(self.cfg.get("flip")))
+        if self.small:  # USB-only panel: we turn the picture ourselves, so offer the upside-down fix
+            self.switch(o, "Rotate 180° (if the picture is upside down)", self.flip).pack(anchor="w", padx=20, pady=(0, 16))
+        else:
+            ctk.CTkFrame(o, height=6, fg_color="transparent").pack()
         c = self.card(p, "Sections")
         self.rows = ctk.CTkFrame(c, fg_color="transparent")
         self.rows.pack(fill="x", padx=12, pady=(0, 12))
@@ -370,6 +390,8 @@ class Settings:
                         "fit": "contain" if self.fit.get() == "Fit whole" else "cover"}
         cfg["theme"] = self.colors
         cfg["orientation"] = ORIENT[self.orient.get()]
+        if self.small:
+            cfg["flip"] = self.flip.get()
         cfg["hidden_devices"] = [n for n, v in self.dev_vars.items() if not v.get()]
         cfg["title"] = self.title.get()
         cfg["items"] = [ln for ln in self.notes.get("1.0", "end").splitlines() if ln.strip()]
@@ -448,19 +470,31 @@ class Settings:
     def apply(self):
         try:
             cfg = self.collect()
-            save(cfg)
-            note = self.apply_orientation(cfg["orientation"])
+            save(cfg, self.path)
+            note = "" if self.small else self.apply_orientation(cfg["orientation"])
             self.flash("✓ Saved\nThe LCD updates in 2 s" + note)
         except (OSError, ValueError, tk.TclError) as e:
             messagebox.showerror("Save", str(e))
 
+    def switch_screen(self, label):
+        """Rebuild the window for the other screen's settings file."""
+        screen = next(k for k, v in SCREENS.items() if v[0] == label)
+        if screen == self.screen:
+            return
+        for w in self.root.winfo_children():
+            w.destroy()
+        Settings(self.root, screen)
+
     def reset(self):
-        if messagebox.askyesno("Reset", "Reset all settings to defaults? (the video stays)"):
+        if messagebox.askyesno("Reset", f"Reset all {SCREENS[self.screen][0]} settings to defaults? (the video stays)"):
             cfg = json.loads(json.dumps(dash.DEFAULTS))
+            if self.small:
+                cfg.update(json.loads(json.dumps(dash.SMALL_DEFAULTS)))
             cfg["media"]["path"] = self.media_path.get()
-            save(cfg)
-            self.root.destroy()
-            main()
+            save(cfg, self.path)
+            for w in self.root.winfo_children():
+                w.destroy()
+            Settings(self.root, self.screen)
 
 
 def main():

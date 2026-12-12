@@ -38,6 +38,9 @@ DEFAULTS = {"order": SECTIONS, "show": {"ram": True, "hw": True, "media": True, 
             "processes": 8, "hidden_devices": [], "media": {"path": "", "fit": "cover"},
             "theme": DEFAULT_THEME, "title": "", "items": [], "notes_height": 300,
             "orientation": "auto"}
+# The 5.5" USB panel (960x540) has its own settings file; it draws as an image, not a window.
+SMALL_PATH = os.path.join(DATA_DIR, "custom_small.json")
+SMALL_DEFAULTS = {"processes": 5, "orientation": "landscape", "flip": False}
 FONT, FONT_NUM = "Bahnschrift", "Bahnschrift"
 CHAMFER = 16
 RAM_W = 440        # horizontal layout: fixed column widths
@@ -47,16 +50,19 @@ PROC_ROW = 34
 RAM_HEAD = 334     # ring + numbers + "PROCESSES" header
 
 
-def load_custom() -> dict:
-    """custom.json merged over DEFAULTS; a broken file falls back to defaults plus an error note."""
+def load_custom(path: str | None = None) -> dict:
+    """A screen's settings file merged over DEFAULTS; a broken file falls back to defaults plus an error note."""
+    path = path or CUSTOM_PATH
     cfg = json.loads(json.dumps(DEFAULTS))
+    if path == SMALL_PATH:
+        cfg.update(json.loads(json.dumps(SMALL_DEFAULTS)))
     try:
-        with open(CUSTOM_PATH, encoding="utf-8-sig") as f:
+        with open(path, encoding="utf-8-sig") as f:
             user = json.load(f)
     except FileNotFoundError:
         return cfg
     except (OSError, ValueError) as e:
-        cfg["error"] = f"custom.json: {e}"
+        cfg["error"] = f"{os.path.basename(path)}: {e}"
         return cfg
     if not isinstance(user, dict):
         return cfg
@@ -286,12 +292,14 @@ class Dashboard:
         inner = (x0 + inset, y0 + inset, x1 - x0 - 2 * inset, y1 - y0 - 2 * inset)
         if not m.get("path") or not os.path.isfile(m["path"]):
             self.player.hide()
-            self.text((x0 + x1) // 2, (y0 + y1) // 2, "Choose a video in Settings", 13, self.t["dim"], anchor="center")
+            self.text((x0 + x1) // 2, (y0 + y1) // 2, "Choose a video in Settings", 13, self.t["dim"],
+                      anchor="center", wrap=x1 - x0 - 32)
             return
         if inner[2] < 40 or inner[3] < 40:
             self.player.hide()
             return
-        self.player.label.configure(bg=self.t["card"])
+        if hasattr(self.player, "label"):  # Tk window; the image renderer composites frames itself
+            self.player.label.configure(bg=self.t["card"])
         self.player.show(m["path"], m.get("fit", "cover"), inner)
 
     def draw_claude(self, box, cfg):
@@ -352,15 +360,11 @@ class Dashboard:
             pos += size + GAP
         return out
 
-    def tick(self):
+    def draw_frame(self, cfg):
+        """Draw every shown section; shared by the Tk window and the image renderer."""
         try:
-            mon = find_panel()
-            if mon:
-                self.place(mon)
-            cfg = load_custom()
             self.t = {**DEFAULT_THEME, **cfg["theme"]}
             self.c.configure(bg=self.t["bg"])
-            self.root.configure(bg=self.t["bg"])
             self.c.delete("all")
             boxes = self.layout(cfg)
             if "media" not in [s for s, _ in boxes]:
@@ -371,7 +375,54 @@ class Dashboard:
                 self.text(26, self.h - 40, cfg["error"][:70], 10, self.t["bad"])
         except Exception as e:  # keep the screen alive; show the error instead of dying
             self.text(24, self.h - 60, f"error: {e}"[:60], 11, "#ff3b5c")
+
+    def tick(self):
+        mon = find_panel()
+        if mon:
+            self.place(mon)
+        cfg = load_custom()
+        self.root.configure(bg={**DEFAULT_THEME, **cfg["theme"]}["bg"])
+        self.draw_frame(cfg)
         self.root.after(REFRESH_MS, self.tick)
+
+
+class MediaSlot:
+    """Records where the media section wants its video; the image renderer pastes frames there."""
+
+    def __init__(self):
+        self.path = self.fit = self.box = None
+
+    def show(self, path, fit, box):
+        self.path, self.fit, self.box = path, fit, box
+
+    def hide(self):
+        self.path = self.box = None
+
+
+class ImageDashboard(Dashboard):
+    """The same dashboard drawn into a PIL image (for USB panels that aren't Windows displays)."""
+
+    def __init__(self, w, h):
+        from pil_canvas import PilCanvas
+        self.root, self.mon = None, None
+        self.w, self.h = w, h
+        self.c = PilCanvas(w, h)
+        self.player = MediaSlot()
+        self.procs, self.procs_at = [], 0.0
+        self.t = dict(DEFAULT_THEME)
+        self.devices_seen = None
+
+    def resize(self, w, h):
+        if (w, h) != (self.w, self.h):
+            from pil_canvas import PilCanvas
+            self.w, self.h = w, h
+            self.c = PilCanvas(w, h)
+
+    def render(self, cfg):
+        """Returns the base image; self.player says where (and what) to composite video."""
+        self.player.hide()
+        self.draw_frame(cfg)
+        return self.c.img.copy()
 
 
 def main():
