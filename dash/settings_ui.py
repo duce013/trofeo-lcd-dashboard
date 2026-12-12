@@ -40,7 +40,10 @@ PAGES = [("layout", "Layout", "▤"), ("media", "Video", "▶"), ("colors", "Col
          ("devices", "Devices", "▣"), ("notes", "Notes", "✎")]
 
 
-SCREENS = {"big": ('9.16"', dash.CUSTOM_PATH), "small": ('5.5"', dash.SMALL_PATH)}
+SCREENS = {"big": ('9.16"', dash.CUSTOM_PATH), "small": ('5.5"', dash.SMALL_PATH),
+           "turing": ('3.5"', dash.TURING_PATH)}
+SIZES = {"big": ("462×1920", "1920×462"), "small": ("540×960", "960×540"), "turing": ("320×480", "480×320")}
+EXTRA_DEFAULTS = {"small": dash.SMALL_DEFAULTS, "turing": dash.TURING_DEFAULTS}
 
 
 def save(cfg, path=None):
@@ -78,7 +81,7 @@ class Settings:
     def __init__(self, root: ctk.CTk, screen: str = "big"):
         self.root = root
         self.screen, self.path = screen, SCREENS[screen][1]
-        self.small = screen == "small"
+        self.small = screen != "big"  # USB/serial panels: we draw and turn the picture ourselves
         self.cfg = dash.load_custom(self.path)
         self.colors = dict(self.cfg["theme"])
         self.show_vars = {s: tk.BooleanVar(value=bool(self.cfg["show"].get(s))) for s in dash.SECTIONS}
@@ -190,7 +193,7 @@ class Settings:
                                corner_radius=10, fg_color="#0b1419", selected_color=ACC_DARK,
                                selected_hover_color=ACC_DARK, unselected_color="#0b1419",
                                unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 6))
-        size = ("540×960", "960×540") if self.small else ("462×1920", "1920×462")
+        size = SIZES[self.screen]
         ctk.CTkLabel(o, text=f"Vertical: {size[0]}, sections stack top to bottom. Horizontal: {size[1]}, sections side by side.",
                      font=font(12), text_color=DIM).pack(anchor="w", padx=20, pady=(0, 10))
         self.flip = tk.BooleanVar(value=bool(self.cfg.get("flip")))
@@ -488,8 +491,7 @@ class Settings:
     def reset(self):
         if messagebox.askyesno("Reset", f"Reset all {SCREENS[self.screen][0]} settings to defaults? (the video stays)"):
             cfg = json.loads(json.dumps(dash.DEFAULTS))
-            if self.small:
-                cfg.update(json.loads(json.dumps(dash.SMALL_DEFAULTS)))
+            cfg.update(json.loads(json.dumps(EXTRA_DEFAULTS.get(self.screen, {}))))
             cfg["media"]["path"] = self.media_path.get()
             save(cfg, self.path)
             for w in self.root.winfo_children():

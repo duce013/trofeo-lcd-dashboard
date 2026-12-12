@@ -26,6 +26,7 @@
 - **Extended display** — the 1920×462 panel shows up in Windows like any monitor. Drag windows onto it, or let the dashboard fill it.
 - **Vertical or horizontal mounting** — pick *Vertical* (462×1920) or *Horizontal* (1920×462) in Settings → Layout. The screen turns on the spot and the dashboard re-flows: stacked top to bottom when vertical, side by side when horizontal (the hardware card wraps into columns).
 - **Second screen: Thermalright 5.5" (960×540, USB `87AD:70DB`)** — runs its own dashboard next to the 9.16" one, with separate settings (pick the screen at the top of Settings). It is driven directly over USB, so no extra Windows monitor appears. Vertical or horizontal, plus a *Rotate 180°* switch.
+- **Third screen: Turing Smart Screen 3.5" (320×480, serial `1A86:5722`)** — same idea, its own dashboard and settings (3.5" in the screen picker). The serial link is slow, so only the parts of the picture that changed are sent; video is off by default there.
 - **Built-in updates** — Settings shows the version and a *Check for updates* button; new GitHub releases are downloaded and installed in one click (it also checks quietly when Settings opens).
 - **Live dashboard**
   - **Memory**: usage ring, used / free / total, and the processes using the most RAM.
@@ -45,7 +46,7 @@ The default look is a near-black, cyan-accented theme with chamfered cards, made
 ## Requirements
 
 - Windows 10 or 11 (64-bit)
-- Thermalright **Trofeo Vision 9.16"** LCD — USB ID `0416:5408`, and/or a Thermalright **5.5"** LCD — USB ID `87AD:70DB` (other panels of that family should work too; the resolution is read from the panel)
+- Thermalright **Trofeo Vision 9.16"** LCD — USB ID `0416:5408`, and/or a Thermalright **5.5"** LCD — USB ID `87AD:70DB` (other panels of that family should work too; the resolution is read from the panel), and/or a **Turing Smart Screen 3.5"** (revision A, COM port `1A86:5722`) — close its own Turing/TURZX app so the port is free
 - The screen's **WinUSB driver**. It comes with Thermalright's TRCC software: install TRCC once (you don't need to keep it running). Without TRCC you can install WinUSB for the device with [Zadig](https://zadig.akeo.ie/).
 
 ## Install

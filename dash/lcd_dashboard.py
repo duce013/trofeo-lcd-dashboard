@@ -41,6 +41,10 @@ DEFAULTS = {"order": SECTIONS, "show": {"ram": True, "hw": True, "media": True, 
 # The 5.5" USB panel (960x540) has its own settings file; it draws as an image, not a window.
 SMALL_PATH = os.path.join(DATA_DIR, "custom_small.json")
 SMALL_DEFAULTS = {"processes": 5, "orientation": "landscape", "flip": False}
+# The Turing Smart Screen 3.5" (320x480, serial). Its link is slow, so video starts off.
+TURING_PATH = os.path.join(DATA_DIR, "custom_turing.json")
+TURING_DEFAULTS = {"processes": 3, "orientation": "portrait", "flip": False,
+                   "show": {"ram": True, "hw": True, "media": False, "claude": False, "notes": False}}
 FONT, FONT_NUM = "Bahnschrift", "Bahnschrift"
 CHAMFER = 16
 RAM_W = 440        # horizontal layout: fixed column widths
@@ -54,8 +58,9 @@ def load_custom(path: str | None = None) -> dict:
     """A screen's settings file merged over DEFAULTS; a broken file falls back to defaults plus an error note."""
     path = path or CUSTOM_PATH
     cfg = json.loads(json.dumps(DEFAULTS))
-    if path == SMALL_PATH:
-        cfg.update(json.loads(json.dumps(SMALL_DEFAULTS)))
+    extra = {SMALL_PATH: SMALL_DEFAULTS, TURING_PATH: TURING_DEFAULTS}.get(path)
+    if extra:
+        cfg.update(json.loads(json.dumps(extra)))
     try:
         with open(path, encoding="utf-8-sig") as f:
             user = json.load(f)
