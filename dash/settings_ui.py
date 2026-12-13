@@ -143,8 +143,8 @@ class Settings:
         self.colors = dict(self.cfg["theme"])
         self.show_vars = {s: tk.BooleanVar(value=bool(self.cfg["show"].get(s))) for s in dash.SECTIONS}
         root.title("TrofeoLCD")
-        root.geometry("1260x760")
-        root.minsize(1120, 620)
+        root.geometry("1330x780")
+        root.minsize(1190, 640)
         root.configure(fg_color=WIN)
 
         side = ctk.CTkFrame(root, width=220, corner_radius=0, fg_color=SIDE)
@@ -277,6 +277,20 @@ class Settings:
                      border_color=BORDER, text_color=FG, placeholder_text="City, e.g. Tbilisi").pack(fill="x", padx=20)
         ctk.CTkLabel(wc, text="Shown in the Clock & weather section (open-meteo.com, no account needed).",
                      font=font(12), text_color=DIM).pack(anchor="w", padx=20, pady=(6, 16))
+        pc = self.card(p, "Position & size")
+        self.free = dict(self.cfg.get("free") or {})
+        self.layout_var = tk.StringVar(value="Free" if self.cfg.get("layout_mode") == "free" else "Auto")
+        prow = ctk.CTkFrame(pc, fg_color="transparent")
+        prow.pack(fill="x", padx=20, pady=(4, 6))
+        ctk.CTkSegmentedButton(prow, values=["Auto", "Free"], variable=self.layout_var, font=font(13), height=34,
+                               corner_radius=8, fg_color=BASE, selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
+                               unselected_color=BASE, unselected_hover_color=HOVER, text_color=FG).pack(side="left")
+        ctk.CTkButton(prow, text="Reset positions", height=34, corner_radius=8, font=font(12), fg_color="transparent",
+                      border_width=1, border_color=BORDER, hover_color=HOVER, text_color=DIM,
+                      command=lambda: (self.free.clear(), self._preview_request())).pack(side="left", padx=10)
+        ctk.CTkLabel(pc, text="Auto stacks the sections. Free: drag them anywhere in the live preview, "
+                              "and resize with the corner handle or the mouse wheel.",
+                     font=font(12), text_color=DIM, wraplength=560, justify="left").pack(anchor="w", padx=20, pady=(0, 16))
         fc = self.card(p, "Frames & spacing")
         names = {"Cut corners": "chamfer", "Rounded": "rounded", "Lines": "line", "None": "none"}
         self.frame_names = names
@@ -482,7 +496,7 @@ class Settings:
 
     # ── save / reset ────────────────────────────────────────────────
     # ── live preview ────────────────────────────────────────────────
-    PREVIEW_W, PREVIEW_H = 250, 560
+    PREVIEW_W, PREVIEW_H = 320, 600
 
     def build_preview(self, root):
         """Right-hand column: the screen as it will look, redrawn from the unsaved settings."""
@@ -490,30 +504,108 @@ class Settings:
         col.pack(side="right", fill="y")
         col.pack_propagate(False)
         ctk.CTkLabel(col, text="LIVE PREVIEW", font=font(10, "bold", num=True), text_color=DIM).pack(anchor="w", padx=20, pady=(26, 8))
-        self.preview = ctk.CTkLabel(col, text="Drawing…", text_color=DIM, fg_color="#000000", corner_radius=8)
+        self.preview = tk.Canvas(col, width=self.PREVIEW_W, height=120, bg="#000000", highlightthickness=0,
+                                 cursor="fleur")
         self.preview.pack(padx=20)
-        ctk.CTkLabel(col, text="Updates as you change settings.\nPress Save to send it to the LCD.",
+        self.preview.bind("<ButtonPress-1>", self._pv_press)
+        self.preview.bind("<B1-Motion>", self._pv_motion)
+        self.preview.bind("<ButtonRelease-1>", self._pv_release)
+        self.preview.bind("<MouseWheel>", self._pv_wheel)
+        ctk.CTkLabel(col, text="Drag a section to move it.\nDrag its corner ◢ or scroll to resize.\n"
+                               "Press Save to send it to the LCD.",
                      font=font(12), text_color=DIM, justify="left").pack(anchor="w", padx=20, pady=12)
         self._pv_view = self._pv_src = self._pv_src_path = None
-        self._pv_out, self._pv_busy = None, False
+        self._pv_out, self._pv_busy, self._pv_boxes, self._pv_size, self._drag = None, False, {}, (1, 1), None
         self.root.after(600, self._preview_tick)
 
     def _preview_tick(self):
         if not self.preview.winfo_exists():
             return
-        if self._pv_out is not None:  # a finished frame from the worker
-            img, self._pv_out = self._pv_out, None
-            self._pv_img = ctk.CTkImage(img, size=img.size)
-            self.preview.configure(image=self._pv_img, text="")
-        if not self._pv_busy:
-            try:
-                cfg = json.loads(json.dumps(self.collect()))
-            except (tk.TclError, ValueError, AttributeError):
-                cfg = None
-            if cfg:
-                self._pv_busy = True
-                threading.Thread(target=self._preview_render, args=(cfg,), daemon=True).start()
+        self._preview_show()
+        self._preview_request()
         self.root.after(1000, self._preview_tick)
+
+    def _preview_request(self):
+        if self._pv_busy or self._drag:
+            return
+        try:
+            cfg = json.loads(json.dumps(self.collect()))
+        except (tk.TclError, ValueError, AttributeError):
+            return
+        self._pv_busy = True
+        threading.Thread(target=self._preview_render, args=(cfg,), daemon=True).start()
+
+    def _preview_show(self):
+        """Put the worker's latest frame on the canvas, with handles on each section in free mode."""
+        if self._pv_out is None or self._drag:
+            return
+        from PIL import ImageTk
+        (img, boxes), self._pv_out = self._pv_out, None
+        self._pv_photo, self._pv_boxes, self._pv_size = ImageTk.PhotoImage(img), boxes, img.size
+        cv = self.preview
+        cv.configure(width=img.width, height=img.height)
+        cv.delete("all")
+        cv.create_image(0, 0, anchor="nw", image=self._pv_photo)
+        if self.layout_var.get() == "Free":
+            for x0, y0, x1, y1 in boxes.values():
+                cv.create_rectangle(x0, y0, x1 - 1, y1 - 1, outline=ACC, dash=(3, 3))
+                cv.create_polygon(x1 - 9, y1 - 1, x1 - 1, y1 - 1, x1 - 1, y1 - 9, fill=ACC, outline="")
+
+    def _pv_hit(self, e):
+        """Topmost section under the mouse, and whether the click is on its resize corner."""
+        for name, (x0, y0, x1, y1) in reversed(list(self._pv_boxes.items())):
+            if x0 <= e.x <= x1 and y0 <= e.y <= y1:
+                return name, (x0, y0, x1, y1), (x1 - e.x) + (y1 - e.y) < 18
+        return None, None, False
+
+    def _pv_press(self, e):
+        name, box, corner = self._pv_hit(e)
+        if not name:
+            return
+        if self.layout_var.get() != "Free":
+            self.layout_var.set("Free")  # dragging is how you switch to a free layout
+        self._drag = {"name": name, "box": box, "corner": corner, "x": e.x, "y": e.y,
+                      "rect": self.preview.create_rectangle(*box, outline=FG, width=2)}
+
+    def _pv_motion(self, e):
+        d = self._drag
+        if not d:
+            return
+        x0, y0, x1, y1 = d["box"]
+        dx, dy = e.x - d["x"], e.y - d["y"]
+        if d["corner"]:  # keep the section's proportions while resizing
+            k = max(0.15, 1 + max(dx / max(1, x1 - x0), dy / max(1, y1 - y0)))
+            new = (x0, y0, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
+        else:
+            new = (x0 + dx, y0 + dy, x1 + dx, y1 + dy)
+        d["new"] = new
+        self.preview.coords(d["rect"], *new)
+
+    def _pv_release(self, _e):
+        d, self._drag = self._drag, None
+        if not d or "new" not in d:
+            return
+        self._set_free(d["name"], d["box"], d["new"])
+
+    def _pv_wheel(self, e):
+        name, box, _ = self._pv_hit(e)
+        if not name:
+            return
+        if self.layout_var.get() != "Free":
+            self.layout_var.set("Free")
+        k = 1.06 if e.delta > 0 else 1 / 1.06
+        x0, y0, x1, y1 = box
+        self._set_free(name, box, (x0, y0, x0 + (x1 - x0) * k, y0 + (y1 - y0) * k))
+
+    def _set_free(self, name, old, new):
+        """Store a section's new place (fractions of the screen) and size, then redraw."""
+        pw, ph = self._pv_size
+        f = self.free.get(name) or {}
+        scale = float(f.get("scale", 1.0)) * (new[2] - new[0]) / max(1, old[2] - old[0])
+        lo, hi = dash.FREE_SCALE
+        self.free[name] = {"x": round(max(0.0, new[0] / pw), 4), "y": round(max(0.0, new[1] / ph), 4),
+                           "scale": round(min(hi, max(lo, scale)), 3)}
+        self._preview_request()
 
     def _preview_render(self, cfg):
         try:
@@ -544,7 +636,8 @@ class Settings:
                         img = img.copy()
                         img.paste(frame, (x, y))
             k = min(self.PREVIEW_W / img.width, self.PREVIEW_H / img.height)
-            self._pv_out = img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.LANCZOS)
+            boxes = {n: tuple(c * k for c in b) for n, b in v.boxes.items()}
+            self._pv_out = (img.resize((max(1, round(img.width * k)), max(1, round(img.height * k))), Image.LANCZOS), boxes)
         except Exception as e:  # never let the preview take the window down
             print("preview:", type(e).__name__, e)
         finally:
@@ -568,6 +661,8 @@ class Settings:
         cfg["orientation"] = ORIENT[self.orient.get()]
         cfg["city"] = self.city.get().strip()
         cfg["frame"] = self.frame_names[self.frame_var.get()]
+        cfg["layout_mode"] = "free" if self.layout_var.get() == "Free" else "auto"
+        cfg["free"] = dict(self.free)
         cfg["gap"] = int(self.gap_var.get())
         if self.small:
             cfg["flip"] = self.flip.get()

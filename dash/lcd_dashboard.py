@@ -166,6 +166,7 @@ def fit_columns(devices, width, col_h):
 class Dashboard:
     frame, gap = "chamfer", GAP  # per-screen settings, refreshed by draw_frame()
     panels, overlay = None, None  # set only while drawing sections over a full-screen video
+    boxes: dict = {}
 
     def __init__(self, root, mon):
         self.root = root
@@ -191,9 +192,32 @@ class Dashboard:
         self.root.geometry(f"{self.w}x{self.h}+{mon['left']}+{mon['top']}")
         self.c.configure(width=self.w, height=self.h)
 
+    compact = False  # free layout: size sections as in the vertical layout, wherever they go
+
     @property
     def horizontal(self):
-        return self.w > self.h
+        return self.w > self.h and not self.compact
+
+    def free_boxes(self, cfg):
+        """Each shown section at its compact (vertical-layout) size; unmoved ones are stacked in
+        columns from the top-left, wrapping when a column is full."""
+        shown = [s for s in cfg["order"] if cfg["show"].get(s)]
+        if video_behind(cfg):
+            shown = [s for s in shown if s != "media"]
+        self.compact = True
+        try:
+            bw = FREE_W
+            out, x, y = [], MARGIN, MARGIN
+            for s in shown:
+                bh = round(bw * 9 / 16) + 28 if s == "media" else getattr(self, f"size_{s}")(cfg, bw - 4)
+                bh = max(60, min(bh, self.h - 2 * MARGIN))
+                if y + bh > self.h - MARGIN and y > MARGIN:
+                    x, y = x + bw + self.gap, MARGIN
+                out.append((s, (x, y, x + bw, y + bh)))
+                y += bh + self.gap
+            return out
+        finally:
+            self.compact = False
 
     # ── drawing helpers ────────────────────────────────────────────
     def level(self, pct):
@@ -415,9 +439,9 @@ class Dashboard:
         down, up = now.get("down", 0), now.get("up", 0)
         narrow = R - L < 260  # side by side needs room; otherwise stack upload under download
         ux, uy = (L, y0 + 112) if narrow else ((L + R) / 2, y0 + 56)
-        self.text(L, y0 + 56, "↓ DOWNLOAD", 11, self.t["dim"])
+        self.text(L, y0 + 56, "DOWNLOAD", 11, self.t["dim"])
         self.text(L, y0 + 74, stats.fmt_rate(down), 20, weight="bold")
-        self.text(ux, uy, "↑ UPLOAD", 11, self.t["dim"])
+        self.text(ux, uy, "UPLOAD", 11, self.t["dim"])
         self.text(ux, uy + 18, stats.fmt_rate(up), 20, self.t["accent"], "bold")
         dh, uh = stats.history("down"), stats.history("up")
         top = max([1024 * 64] + dh + uh)  # never zoom in below 64 KB/s, or noise looks like traffic
@@ -552,6 +576,7 @@ class Dashboard:
             self.c.configure(bg=self.t["bg"])
             self.c.delete("all")
             boxes = self.layout(cfg)
+            self.boxes = dict(boxes)  # where each section landed (the settings preview hit-tests these)
             if video_behind(cfg) and isinstance(self.player, MediaSlot):
                 self.player.show(cfg["media"]["path"], cfg["media"].get("fit", "cover"), (0, 0, self.w, self.h))
             elif "media" not in [s for s, _ in boxes]:
@@ -574,6 +599,8 @@ class Dashboard:
 
 
 PANEL_OPACITY = {"solid": 255, "glass": 165, "clear": 0}
+FREE_SCALE = (0.3, 3.0)
+FREE_W = 442              # natural width of a freely placed section (the vertical layout's column)  # smallest / largest size of a freely placed section
 
 
 def video_behind(cfg) -> bool:
@@ -619,44 +646,106 @@ class ImageDashboard(Dashboard):
         With the video behind everything, self.overlay is the RGBA layer to put on each frame."""
         self.player.hide()
         self.overlay = None
+        if cfg.get("layout_mode") == "free":
+            return self.render_free(cfg)
         if video_behind(cfg):
             return self.render_overlay(cfg)
         self.draw_frame(cfg)
         return self.c.img.copy()
 
-    def render_overlay(self, cfg):
-        """Draw the sections twice, on black and on white: where the two differ the pixel is
-        (partly) see-through, which gives text and lines a true alpha. Panels go under them
-        with the chosen opacity (solid / glass / clear)."""
+    def _alpha_layer(self, black, white, shapes, size, cfg, over_video):
+        """Two renders of the same thing, on black and on white -> one RGBA layer with true alpha
+        (text, lines), plus the card panels under it: see-through over a video, solid otherwise."""
         import numpy as np
-        from PIL import Image, ImageDraw
+        from PIL import Image, ImageDraw, ImageFilter
+        alpha = np.clip(255 - (white - black).max(axis=2), 0, 255)
+        rgb = black * 255 // np.maximum(alpha, 1)[..., None]
+        content = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha]).astype("uint8"), "RGBA")
+        t = {**DEFAULT_THEME, **cfg["theme"]}
+        opacity = PANEL_OPACITY.get(cfg.get("panel_bg"), PANEL_OPACITY["glass"]) if over_video else 255
+        mask = Image.new("L", size, 0)
+        md = ImageDraw.Draw(mask)
+        for pts in shapes:
+            md.polygon([(pts[i], pts[i + 1]) for i in range(0, len(pts) - 1, 2)], fill=opacity)
+        panel = Image.new("RGBA", size, t["card"])
+        panel.putalpha(mask)
+        if over_video and cfg.get("panel_bg") != "solid":  # soft dark halo keeps text readable over a busy video
+            halo = content.getchannel("A").filter(ImageFilter.GaussianBlur(3)).point(lambda v: min(255, v * 2))
+            shadow = Image.new("RGBA", size, (0, 0, 0, 0))
+            shadow.putalpha(halo)
+            panel = Image.alpha_composite(panel, shadow)
+        return Image.alpha_composite(panel, content)
+
+    def render_overlay(self, cfg):
+        """Sections in their normal places, see-through over a full-screen video."""
+        import numpy as np
+        from PIL import Image
         passes = []
         for bg in ("#000000", "#ffffff"):
             self.panels = []
             self.draw_frame({**cfg, "theme": {**cfg["theme"], "bg": bg}})
             passes.append(np.asarray(self.c.img, dtype=np.int32))
         shapes, self.panels = self.panels, None
-        black, white = passes
-        alpha = np.clip(255 - (white - black).max(axis=2), 0, 255)
-        rgb = black * 255 // np.maximum(alpha, 1)[..., None]
-        content = Image.fromarray(np.dstack([np.clip(rgb, 0, 255), alpha]).astype("uint8"), "RGBA")
+        self.overlay = self._alpha_layer(passes[0], passes[1], shapes, (self.w, self.h), cfg, True)
         t = {**DEFAULT_THEME, **cfg["theme"]}
-        mask = Image.new("L", (self.w, self.h), 0)
-        md = ImageDraw.Draw(mask)
-        for pts in shapes:
-            md.polygon([(pts[i], pts[i + 1]) for i in range(0, len(pts) - 1, 2)],
-                       fill=PANEL_OPACITY.get(cfg.get("panel_bg"), PANEL_OPACITY["glass"]))
-        panel = Image.new("RGBA", (self.w, self.h), t["card"])
-        panel.putalpha(mask)
-        if cfg.get("panel_bg") != "solid":  # soft dark halo keeps text readable over a busy video
-            from PIL import ImageFilter
-            halo = content.getchannel("A").filter(ImageFilter.GaussianBlur(3)).point(lambda v: min(255, v * 2))
-            shadow = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
-            shadow.putalpha(halo)
-            panel = Image.alpha_composite(panel, shadow)
-        self.overlay = Image.alpha_composite(panel, content)
         return Image.alpha_composite(Image.new("RGBA", (self.w, self.h), t["bg"]), self.overlay).convert("RGB")
 
+    def _tile(self, name, bw, bh, cfg, over_video):
+        """One section drawn alone at its natural size, as an RGBA tile (1 px border for its outline)."""
+        import numpy as np
+        from pil_canvas import PilCanvas
+        keep, theme, passes = self.c, {**DEFAULT_THEME, **cfg["theme"]}, []
+        for bg in ("#000000", "#ffffff"):
+            self.c = PilCanvas(bw + 2, bh + 2, bg)
+            self.c.delete()
+            self.t, self.panels = {**theme, "bg": bg}, []
+            getattr(self, f"draw_{name}")((1, 1, bw + 1, bh + 1), cfg)
+            passes.append(np.asarray(self.c.img, dtype=np.int32))
+        shapes, self.panels, self.c, self.t = self.panels, None, keep, theme
+        return self._alpha_layer(passes[0], passes[1], shapes, (bw + 2, bh + 2), cfg, over_video)
+
+    def render_free(self, cfg):
+        """Free layout: every section where the user dragged it, at the size they chose.
+        cfg["free"][section] = {"x": 0..1, "y": 0..1 (top-left, fraction of the screen), "scale": 0.3..3};
+        a section that was never moved keeps its automatic place."""
+        from PIL import Image
+        self.t = {**DEFAULT_THEME, **cfg["theme"]}
+        self.frame = cfg.get("frame") if cfg.get("frame") in FRAMES else "chamfer"
+        self.gap = max(0, min(60, int(cfg.get("gap", GAP))))
+        over_video, free = video_behind(cfg), cfg.get("free") or {}
+        layer = Image.new("RGBA", (self.w, self.h), (0, 0, 0, 0))
+        self.boxes, slot = {}, None
+        for name, (x0, y0, x1, y1) in self.free_boxes(cfg):
+            bw, bh = x1 - x0, y1 - y0
+            f = free.get(name) or {}
+            self.compact = True
+            try:
+                tile = self._tile(name, bw, bh, cfg, over_video)
+            finally:
+                self.compact = False
+            sc = min(FREE_SCALE[1], max(FREE_SCALE[0], float(f.get("scale", 1.0))),
+                     self.w / tile.width, self.h / tile.height)  # never larger than the screen
+            if name == "media" and self.player.box:  # where the video goes inside the media tile
+                slot = self.player.path, self.player.fit, self.player.box
+            tw, th = max(20, round(tile.width * sc)), max(20, round(tile.height * sc))
+            x = round(f["x"] * self.w) if "x" in f else x0 - 1
+            y = round(f["y"] * self.h) if "y" in f else y0 - 1
+            x, y = min(max(0, x), max(0, self.w - tw)), min(max(0, y), max(0, self.h - th))
+            if (tw, th) != tile.size:
+                tile = tile.resize((tw, th), Image.LANCZOS)
+            layer.alpha_composite(tile, (x, y))
+            self.boxes[name] = (x, y, x + tw, y + th)
+            if name == "media" and slot:
+                path, fit, (lx, ly, lw, lh) = slot
+                self.player.show(path, fit, (round(x + (lx - 1) * sc), round(y + (ly - 1) * sc),
+                                             round(lw * sc), round(lh * sc)))
+        if slot is None and not over_video:
+            self.player.hide()
+        if over_video:
+            m = cfg["media"]
+            self.player.show(m["path"], m.get("fit", "cover"), (0, 0, self.w, self.h))
+        self.overlay = layer if over_video else None
+        return Image.alpha_composite(Image.new("RGBA", (self.w, self.h), self.t["bg"]), layer).convert("RGB")
 
 def main():
     ctypes.windll.shcore.SetProcessDpiAwareness(2)  # physical pixels, so geometry matches the LCD

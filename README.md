@@ -34,7 +34,7 @@
   - **Video / animation**: any MP4, MOV, MKV, WEBM, GIF or image loops in the space that's left. Large videos (even 4K) are shrunk once so playback stays light.
     Or play it **full-screen behind everything**, with the sections on top as solid, glass or transparent panels.
   - Optional **Claude Code** usage card and a free-text **Notes** card.
-- **Settings app** — toggle and reorder sections, change the video, pick a color preset (Cyan ROG, ROG Red, Purple, Green, White) or set every color yourself, hide devices, write notes. Changes reach the LCD within 2 seconds. A **live preview** in the settings window shows the screen before you save.
+- **Settings app** — toggle and reorder sections, change the video, pick a color preset (Cyan ROG, ROG Red, Purple, Green, White) or set every color yourself, hide devices, write notes. Changes reach the LCD within 2 seconds. A **live preview** in the settings window shows the screen before you save. Switch the layout to **Free** and drag any section anywhere in that preview; resize it with its corner handle or the mouse wheel.
 - **One file to share** — `TrofeoLCD.exe` installs itself, starts with Windows and can uninstall itself.
 
 The default look is a near-black, cyan-accented theme with chamfered cards, made to match a white ROG build with ice-blue fans.
