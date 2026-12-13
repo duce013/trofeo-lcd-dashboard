@@ -27,30 +27,22 @@ NAMES = {"clock": "Clock & weather", "ram": "Memory", "hw": "Hardware", "graphs"
 COLOR_NAMES = {"accent": "Accent", "bg": "Background", "card": "Card", "fg": "Text", "dim": "Muted text",
                "edge": "Border", "track": "Bar track", "warn": "Warning", "bad": "Critical"}
 PRESETS = {
+    "Duce Violet": {"accent": "#b46bff", "bg": "#060409", "card": "#0c0812", "fg": "#eafcff", "dim": "#6b8a93",
+                    "edge": "#33204b", "track": "#1c1229", "warn": "#ffb547", "bad": "#ff3b5c"},
     "Minimal": {"accent": "#f2f2f3", "fg": "#f2f2f3", "dim": "#8b8b90", "edge": "#232326", "track": "#1c1c1e",
                 "card": "#0e0e0f", "bg": "#000000", "warn": "#d9a441", "bad": "#e5484d"},
     "Cyan ROG": dash.DEFAULT_THEME,
     "ROG Red": {"accent": "#ff2a3d", "edge": "#4b1218", "track": "#2a0e12", "card": "#100607", "bg": "#070304"},
-    "Purple": {"accent": "#b46bff", "edge": "#33204b", "track": "#1c1229", "card": "#0c0812", "bg": "#060409"},
     "Green": {"accent": "#39ff88", "edge": "#134b2c", "track": "#0e2a19", "card": "#06100a", "bg": "#030704"},
     "White": {"accent": "#ffffff", "edge": "#3a4248", "track": "#1e2428", "card": "#0b0e10", "bg": "#050607"},
 }
 
-# window palette (same family as the LCD)
-# minimalist window palette: neutral greys, white as the only accent
-WIN, SIDE, CARD, BORDER = "#0b0b0c", "#0f0f10", "#141416", "#232326"
-FG, DIM, ACC, ACC_DARK, HOVER = "#f2f2f3", "#8b8b90", "#f2f2f3", "#2a2a2d", "#1c1c1e"
+# window palette: the Duce Violet colors (same as the LCD preset)
+WIN, SIDE, CARD, BORDER = "#060409", "#09060e", "#0c0812", "#33204b"
+FG, DIM, ACC, ACC_DARK, HOVER = "#eafcff", "#6b8a93", "#b46bff", "#1f1430", "#1c1229"
+ACC_HOVER, KNOB, BASE = "#c590ff", "#6b8a93", "#060409"  # accent-button hover, switch knob, inset fields
 PAGES = [("layout", "Layout", "▤"), ("media", "Video", "▶"), ("colors", "Colors", "◐"),
-         ("devices", "Devices", "▣"), ("notes", "Notes", "✎"), ("lighting", "Lighting", "✦")]
-RGB_TYPES = {"MOTHERBOARD": "Motherboard", "GPU": "Graphics card", "DRAM": "Memory", "COOLER": "Cooler",
-             "LEDSTRIP": "LED strip", "KEYBOARD": "Keyboard", "MOUSE": "Mouse", "HEADSET": "Headset"}
-PALETTES = [("Ice", ["#2ee6f2"], "Solid"), ("Violet", ["#b46bff"], "Solid"),
-            ("Sunset", ["#ff5f6d", "#ffc371"], "Gradient"), ("Fire", ["#ff2a00", "#ff9a00"], "Gradient"),
-            ("Forest", ["#1db954", "#0f5132"], "Gradient"), ("White", ["#ffffff"], "Solid")]
-QUICK_MODES = {"rainbow": ("Rainbow", "Rainbow Wave", "Spectrum Cycle", "Color Wave", "Wave"),
-               "static": ("Static", "Direct", "Custom"), "off": ("Off",)}
-
-
+         ("devices", "Devices", "▣"), ("notes", "Notes", "✎")]
 import small_screen  # noqa: E402  (panel types, and panels.json with what is plugged in)
 
 SHORT = {"9.16in": '9.16"', "5.5in": '5.5"', "3.5in": '3.5"'}
@@ -107,6 +99,38 @@ def thumbnail(path, size=(420, 236)):
         return None
 
 
+def nav_icon(name, color, size=20):
+    """Small line icons for the sidebar, drawn at 4x and scaled down so they stay crisp."""
+    from PIL import ImageDraw
+    k = 4
+    S = size * k
+    img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(img)
+    w = 2 * k
+    if name == "layout":
+        g = S // 2
+        for x, y in ((0, 0), (g, 0), (0, g), (g, 0 + g)):
+            d.rounded_rectangle((x + k, y + k, x + g - k, y + g - k), radius=2 * k, outline=color, width=w)
+    elif name == "media":
+        d.rounded_rectangle((k, 3 * k, S - k, S - 3 * k), radius=3 * k, outline=color, width=w)
+        d.polygon([(8 * k, 7 * k), (8 * k, 13 * k), (13 * k, 10 * k)], fill=color)
+    elif name == "colors":
+        d.ellipse((k, k, S - k, S - k), outline=color, width=w)
+        for cx, cy in ((7, 7), (13, 7), (7, 13)):
+            d.ellipse(((cx - 1.6) * k, (cy - 1.6) * k, (cx + 1.6) * k, (cy + 1.6) * k), fill=color)
+    elif name == "devices":
+        d.rounded_rectangle((5 * k, 5 * k, 15 * k, 15 * k), radius=2 * k, outline=color, width=w)
+        for i in (8, 12):
+            for a, b2 in (((i, 1), (i, 5)), ((i, 15), (i, 19)), ((1, i), (5, i)), ((15, i), (19, i))):
+                d.line((a[0] * k, a[1] * k, b2[0] * k, b2[1] * k), fill=color, width=w)
+    elif name == "notes":
+        d.rounded_rectangle((3 * k, k, 17 * k, S - k), radius=2 * k, outline=color, width=w)
+        for y in (7, 11, 15):
+            d.line((6 * k, y * k, 14 * k, y * k), fill=color, width=w)
+    small = img.resize((size, size), Image.LANCZOS)
+    return ctk.CTkImage(small, size=(size, size))
+
+
 class Settings:
     def __init__(self, root: ctk.CTk, screen: str | None = None):
         self.root = root
@@ -141,19 +165,25 @@ class Settings:
         ctk.CTkLabel(side, text="SCREEN", font=font(10, "bold", num=True), text_color=DIM).pack(anchor="w", padx=22)
         self.screen_var = tk.StringVar(value=self.screens[screen]["label"])
         ctk.CTkSegmentedButton(side, values=[v["label"] for v in self.screens.values()], variable=self.screen_var,
-                               font=font(13, "bold", num=True), height=34, corner_radius=10, fg_color="#0b0b0c",
-                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b0b0c",
+                               font=font(13, "bold", num=True), height=34, corner_radius=10, fg_color=BASE,
+                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color=BASE,
                                unselected_hover_color=HOVER, text_color=FG,
                                command=self.switch_screen).pack(fill="x", padx=14, pady=(4, 14))
         info = self.screens[screen]
         root.title(f"TrofeoLCD — {info['name']}" + ("" if info["connected"] else " (not connected)"))
+        ctk.CTkLabel(side, text="MENU", font=font(10, "bold", num=True), text_color=DIM).pack(anchor="w", padx=22, pady=(4, 4))
         self.nav = {}
-        for key, label, icon in PAGES:
-            b = ctk.CTkButton(side, text=f"  {icon}   {label}", anchor="w", height=42, corner_radius=10,
-                              font=font(14), fg_color="transparent", hover_color=HOVER, text_color=FG,
-                              command=lambda k=key: self.show_page(k))
-            b.pack(fill="x", padx=14, pady=3)
-            self.nav[key] = b
+        for key, label, _ in PAGES:
+            row = ctk.CTkFrame(side, fg_color="transparent")
+            row.pack(fill="x", padx=(8, 14), pady=2)
+            bar = ctk.CTkFrame(row, width=4, height=26, corner_radius=2, fg_color=SIDE)
+            bar.pack(side="left", padx=(0, 6))
+            icons = (nav_icon(key, DIM), nav_icon(key, ACC))
+            b = ctk.CTkButton(row, text=f"  {label}", image=icons[0], compound="left", anchor="w", height=44,
+                              corner_radius=10, font=font(14), fg_color="transparent", hover_color=HOVER,
+                              text_color=DIM, command=lambda k=key: self.show_page(k))
+            b.pack(side="left", fill="x", expand=True)
+            self.nav[key] = (b, bar, icons)
         bottom = ctk.CTkFrame(side, fg_color="transparent")
         bottom.pack(side="bottom", fill="x", padx=14, pady=20)
         self.status = ctk.CTkLabel(bottom, text="", font=font(12), text_color=ACC, wraplength=180, justify="left")
@@ -168,7 +198,7 @@ class Settings:
         self.update_info = None
         threading.Thread(target=self._check_quietly, daemon=True).start()
         ctk.CTkButton(bottom, text="Save", height=44, corner_radius=12, font=font(15, "bold"),
-                      fg_color=ACC, hover_color="#d4d4d6", text_color="#0b0b0c", command=self.apply).pack(fill="x")
+                      fg_color=ACC, hover_color=ACC_HOVER, text_color=BASE, command=self.apply).pack(fill="x")
         ctk.CTkButton(bottom, text="Reset", height=34, corner_radius=10, font=font(12),
                       fg_color="transparent", border_width=1, border_color=BORDER, hover_color=HOVER,
                       text_color=DIM, command=self.reset).pack(fill="x", pady=(8, 0))
@@ -187,9 +217,12 @@ class Settings:
     def show_page(self, key):
         for k, p in self.pages.items():
             p.pack_forget()
-            self.nav[k].configure(fg_color="transparent", text_color=FG)
+            b, bar, icons = self.nav[k]
+            on = k == key
+            b.configure(fg_color=ACC_DARK if on else "transparent", text_color=FG if on else DIM,
+                        image=icons[on], font=font(14, "bold" if on else "normal"))
+            bar.configure(fg_color=ACC if on else SIDE)
         self.pages[key].pack(fill="both", expand=True)
-        self.nav[key].configure(fg_color=ACC_DARK, text_color=ACC)
 
     def header(self, parent, title, sub):
         ctk.CTkLabel(parent, text=title, font=font(24, "bold"), text_color=FG).pack(anchor="w")
@@ -204,7 +237,7 @@ class Settings:
 
     def switch(self, parent, text, var):
         return ctk.CTkSwitch(parent, text=text, variable=var, font=font(14), text_color=FG, progress_color=ACC,
-                             button_color="#6e6e73", button_hover_color="#9a9aa0", fg_color="#2a2a2d")  # grey knob: visible on the white "on" track
+                             button_color=KNOB, button_hover_color=DIM, fg_color=HOVER)  # grey knob: visible on the white "on" track
 
     def slider_row(self, parent, label, var, lo, hi, steps):
         row = ctk.CTkFrame(parent, fg_color="transparent")
@@ -215,7 +248,7 @@ class Settings:
         val = ctk.CTkLabel(top, text=str(var.get()), font=font(16, "bold", num=True), text_color=ACC)
         val.pack(side="right")
         ctk.CTkSlider(row, from_=lo, to=hi, number_of_steps=steps, variable=var, progress_color=ACC,
-                      button_color=FG, button_hover_color="#ffffff", fg_color="#2a2a2d",
+                      button_color=FG, button_hover_color="#ffffff", fg_color=HOVER,
                       command=lambda v: val.configure(text=str(int(v)))).pack(fill="x", pady=(8, 0))
 
     # ── pages ───────────────────────────────────────────────────────
@@ -227,8 +260,8 @@ class Settings:
             now = "portrait" if self.screen == "9.16in" else "landscape"
         self.orient = tk.StringVar(value="Horizontal" if now == "landscape" else "Vertical")
         ctk.CTkSegmentedButton(o, values=list(ORIENT), variable=self.orient, font=font(13), height=36,
-                               corner_radius=10, fg_color="#0b0b0c", selected_color=ACC_DARK,
-                               selected_hover_color=ACC_DARK, unselected_color="#0b0b0c",
+                               corner_radius=10, fg_color=BASE, selected_color=ACC_DARK,
+                               selected_hover_color=ACC_DARK, unselected_color=BASE,
                                unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 6))
         size = self.screens[self.screen]["sizes"]
         ctk.CTkLabel(o, text=f"Vertical: {size[0]}, sections stack top to bottom. Horizontal: {size[1]}, sections side by side.",
@@ -240,7 +273,7 @@ class Settings:
             ctk.CTkFrame(o, height=6, fg_color="transparent").pack()
         wc = self.card(p, "Weather")
         self.city = tk.StringVar(value=self.cfg.get("city", ""))
-        ctk.CTkEntry(wc, textvariable=self.city, height=36, corner_radius=10, font=font(14), fg_color="#0b0b0c",
+        ctk.CTkEntry(wc, textvariable=self.city, height=36, corner_radius=10, font=font(14), fg_color=BASE,
                      border_color=BORDER, text_color=FG, placeholder_text="City, e.g. Tbilisi").pack(fill="x", padx=20)
         ctk.CTkLabel(wc, text="Shown in the Clock & weather section (open-meteo.com, no account needed).",
                      font=font(12), text_color=DIM).pack(anchor="w", padx=20, pady=(6, 16))
@@ -250,8 +283,8 @@ class Settings:
         cur = next((k for k, v in names.items() if v == self.cfg.get("frame", "chamfer")), "Cut corners")
         self.frame_var = tk.StringVar(value=cur)
         ctk.CTkSegmentedButton(fc, values=list(names), variable=self.frame_var, font=font(13), height=34,
-                               corner_radius=8, fg_color="#0b0b0c", selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
-                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG
+                               corner_radius=8, fg_color=BASE, selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
+                               unselected_color=BASE, unselected_hover_color=HOVER, text_color=FG
                                ).pack(anchor="w", padx=20, pady=(4, 10))
         self.gap_var = tk.IntVar(value=int(self.cfg.get("gap", dash.GAP)))
         self.slider_row(fc, "Space between sections (px)", self.gap_var, 0, 40, 20)
@@ -271,13 +304,13 @@ class Settings:
             w.destroy()
         order = self.cfg["order"]
         for i, sec in enumerate(order):
-            r = ctk.CTkFrame(self.rows, fg_color="#0b0b0c", corner_radius=10)
+            r = ctk.CTkFrame(self.rows, fg_color=BASE, corner_radius=10)
             r.pack(fill="x", pady=4)
             ctk.CTkLabel(r, text=f"{i + 1:02d}", font=font(13, "bold", num=True), text_color=DIM, width=34).pack(side="left", padx=(12, 4), pady=10)
             self.switch(r, NAMES[sec], self.show_vars[sec]).pack(side="left", padx=6)
             for sym, d in (("↓", 1), ("↑", -1)):
                 ctk.CTkButton(r, text=sym, width=34, height=30, corner_radius=8, font=font(14, "bold"),
-                              fg_color="#1c1c1e", hover_color=ACC_DARK, text_color=ACC,
+                              fg_color=HOVER, hover_color=ACC_DARK, text_color=ACC,
                               state="normal" if 0 <= i + d < len(order) else "disabled",
                               command=lambda i=i, d=d: self.move(i, d)).pack(side="right", padx=(0, 8))
 
@@ -291,41 +324,41 @@ class Settings:
         m = self.cfg["media"]
         self.media_path = tk.StringVar(value=m.get("path", ""))
         c = self.card(p, "Now playing")
-        self.thumb = ctk.CTkLabel(c, text="", width=420, height=236, fg_color="#050505", corner_radius=12)
+        self.thumb = ctk.CTkLabel(c, text="", width=420, height=236, fg_color=BASE, corner_radius=12)
         self.thumb.pack(anchor="w", padx=20, pady=(4, 8))
         self.media_name = ctk.CTkLabel(c, text="", font=font(13), text_color=FG)
         self.media_name.pack(anchor="w", padx=20)
         btns = ctk.CTkFrame(c, fg_color="transparent")
         btns.pack(anchor="w", padx=20, pady=(12, 8))
         ctk.CTkButton(btns, text="Choose file…", height=38, corner_radius=10, font=font(14, "bold"),
-                      fg_color=ACC, hover_color="#d4d4d6", text_color="#0b0b0c", command=self.pick_media).pack(side="left")
+                      fg_color=ACC, hover_color=ACC_HOVER, text_color=BASE, command=self.pick_media).pack(side="left")
         ctk.CTkButton(btns, text="Remove", height=38, corner_radius=10, font=font(13), fg_color="transparent",
                       border_width=1, border_color=BORDER, hover_color=HOVER, text_color=DIM,
                       command=lambda: self.set_media("")).pack(side="left", padx=10)
-        self.progress = ctk.CTkProgressBar(c, progress_color=ACC, fg_color="#2a2a2d", height=6)
+        self.progress = ctk.CTkProgressBar(c, progress_color=ACC, fg_color=HOVER, height=6)
         self.progress.set(0)
         self.progress.pack(fill="x", padx=20, pady=(4, 18))
         cm = self.card(p, "Placement")
         self.media_mode = tk.StringVar(value="Full-screen background" if m.get("mode") == "background" else "Own section")
         ctk.CTkSegmentedButton(cm, values=["Own section", "Full-screen background"], variable=self.media_mode,
-                               font=font(13), height=36, corner_radius=10, fg_color="#0b0b0c",
+                               font=font(13), height=36, corner_radius=10, fg_color=BASE,
                                selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
-                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 6))
+                               unselected_color=BASE, unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 6))
         ctk.CTkLabel(cm, text="Full-screen: the video fills the whole LCD and the sections sit on top of it.",
                      font=font(12), text_color=DIM).pack(anchor="w", padx=20)
         ctk.CTkLabel(cm, text="SECTION BACKGROUND OVER THE VIDEO", font=font(10, "bold", num=True),
                      text_color=DIM).pack(anchor="w", padx=20, pady=(14, 4))
         self.panel_bg = tk.StringVar(value={"solid": "Solid", "clear": "Transparent"}.get(self.cfg.get("panel_bg"), "Glass"))
         ctk.CTkSegmentedButton(cm, values=["Solid", "Glass", "Transparent"], variable=self.panel_bg,
-                               font=font(13), height=36, corner_radius=10, fg_color="#0b0b0c",
+                               font=font(13), height=36, corner_radius=10, fg_color=BASE,
                                selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
-                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(0, 18))
+                               unselected_color=BASE, unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(0, 18))
         c2 = self.card(p, "Fit")
         self.fit = tk.StringVar(value={"cover": "Fill", "contain": "Fit whole"}[m.get("fit", "cover")])
         ctk.CTkSegmentedButton(c2, values=["Fill", "Fit whole"], variable=self.fit,
-                               font=font(13), height=36, corner_radius=10, fg_color="#0b0b0c",
+                               font=font(13), height=36, corner_radius=10, fg_color=BASE,
                                selected_color=ACC_DARK, selected_hover_color=ACC_DARK,
-                               unselected_color="#0b0b0c", unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 18))
+                               unselected_color=BASE, unselected_hover_color=HOVER, text_color=FG).pack(anchor="w", padx=20, pady=(4, 18))
         ctk.CTkLabel(p, text="MP4 · MOV · AVI · MKV · WEBM · GIF · PNG · JPG — large videos are shrunk once for the LCD.",
                      font=font(12), text_color=DIM).pack(anchor="w")
         self.set_media(self.media_path.get())
@@ -427,7 +460,7 @@ class Settings:
         names += [n for n in hidden if n not in names]
         self.dev_vars = {n: tk.BooleanVar(value=n not in hidden) for n in names}
         for n, v in self.dev_vars.items():
-            r = ctk.CTkFrame(c, fg_color="#0b0b0c", corner_radius=10)
+            r = ctk.CTkFrame(c, fg_color=BASE, corner_radius=10)
             r.pack(fill="x", padx=12, pady=4)
             self.switch(r, n, v).pack(side="left", padx=14, pady=10)
         if not names:
@@ -438,10 +471,10 @@ class Settings:
         self.header(p, "Notes", "Your own text on the screen — enable it in Layout")
         c = self.card(p, "Title")
         self.title = tk.StringVar(value=self.cfg.get("title", ""))
-        ctk.CTkEntry(c, textvariable=self.title, height=38, corner_radius=10, font=font(14), fg_color="#0b0b0c",
+        ctk.CTkEntry(c, textvariable=self.title, height=38, corner_radius=10, font=font(14), fg_color=BASE,
                      border_color=BORDER, text_color=FG).pack(fill="x", padx=20, pady=(0, 18))
         c2 = self.card(p, "Text — one item per line")
-        self.notes = ctk.CTkTextbox(c2, height=260, corner_radius=10, font=font(14), fg_color="#0b0b0c",
+        self.notes = ctk.CTkTextbox(c2, height=260, corner_radius=10, font=font(14), fg_color=BASE,
                                     border_color=BORDER, border_width=1, text_color=FG)
         self.notes.pack(fill="x", padx=20, pady=(0, 18))
         lines = [it if isinstance(it, str) else it.get("text", "") for it in self.cfg.get("items") or []]
@@ -543,259 +576,6 @@ class Settings:
         cfg["items"] = [ln for ln in self.notes.get("1.0", "end").splitlines() if ln.strip()]
         return cfg
 
-    # ── lighting (OpenRGB) ──────────────────────────────────────────
-    def page_lighting(self, p):
-        self.header(p, "Lighting", "ARGB on every device OpenRGB finds — motherboard headers, GPU, RAM…")
-        self.rgb_area = p
-        self.rgb_status = ctk.CTkLabel(p, text="Connecting to OpenRGB…", font=font(13), text_color=DIM)
-        self.rgb_status.pack(anchor="w", pady=(0, 10))
-        self._rgb_result = None
-        threading.Thread(target=self._rgb_connect, daemon=True).start()
-        self._rgb_poll()
-
-    def _rgb_connect(self):
-        """Worker thread: only stores its result; Tk is touched from the main thread (_rgb_poll)."""
-        import rgb
-        try:
-            r = rgb.Rgb("TrofeoLCD-settings")
-            self._rgb_result = ("ok", r, r.describe())
-        except Exception as e:
-            msg = ("OpenRGB isn't running with its server yet. It starts automatically together with the LCD "
-                   "screens (TrofeoLCD background task). Install OpenRGB from openrgb.org if you don't have it."
-                   if not rgb.openrgb_exe() or not rgb.server_up() else f"OpenRGB error: {e}")
-            self._rgb_result = ("error", msg, None)
-
-    def _rgb_poll(self):
-        res = self._rgb_result
-        if res is None:
-            self.root.after(150, self._rgb_poll)
-        elif res[0] == "ok":
-            self._rgb_build(res[1], res[2])
-        else:
-            self.rgb_status.configure(text=res[1], wraplength=640, justify="left")
-
-    def _rgb_build(self, r, devs):
-        import rgb
-        self.rgb, self.rgb_data = r, rgb.load()
-        self.rgb_data.setdefault("devices", {})
-        self.rgb_status.configure(text=f"{len(devs)} device(s) found by OpenRGB · changes apply live and are kept after a restart")
-        allc = self.card(self.rgb_area, "All devices")
-        self.rgb_all = {"colors": [self.colors.get("accent", "#2ee6f2")], "pattern": tk.StringVar(value="Solid")}
-        self._color_editor(allc, self.rgb_all)
-        row = ctk.CTkFrame(allc, fg_color="transparent")
-        row.pack(fill="x", padx=20, pady=(4, 16))
-        for label, kind in (("Apply to all", "static"), ("Match LCD accent", "accent"), ("Rainbow", "rainbow"), ("All off", "off")):
-            ctk.CTkButton(row, text=label, height=36, corner_radius=10, font=font(13),
-                          fg_color=ACC if kind == "static" else "#1c1c1e", text_color="#0b0b0c" if kind == "static" else FG,
-                          hover_color=ACC_DARK, command=lambda k=kind: self._rgb_all_do(k)).pack(side="left", padx=(0, 10))
-        pal = ctk.CTkFrame(allc, fg_color="transparent")
-        pal.pack(fill="x", padx=20, pady=(0, 16))
-        ctk.CTkLabel(pal, text="PALETTES", font=font(10, "bold", num=True), text_color=DIM).pack(side="left", padx=(0, 10))
-        for name, cols, pattern in PALETTES:
-            ctk.CTkButton(pal, text=name, height=30, width=86, corner_radius=8, font=font(12),
-                          fg_color=cols[0], hover_color=cols[-1], text_color="#0b0b0c",
-                          command=lambda c=cols, p=pattern: self._rgb_palette(c, p)).pack(side="left", padx=(0, 8))
-        self.rgb_cards = {}
-        for d in devs:
-            self._rgb_device_card(d)
-        self._rgb_preview_tick()
-
-    def _rgb_palette(self, cols, pattern):
-        self.rgb_all["colors"][:] = list(cols)
-        self.rgb_all["pattern"].set(pattern)
-        self._rgb_all_do("static")
-
-    def _rgb_preview_tick(self):
-        """Redraw every device's LED strip from its current colors, pattern and calibration."""
-        import rgb
-        for ui in getattr(self, "rgb_cards", {}).values():
-            cv = ui["preview"]
-            if not cv.winfo_exists():
-                return
-            w = max(50, cv.winfo_width())
-            n = max(1, min(ui["leds"], 120))
-            cols = rgb.pattern_colors(ui["colors"], n, ui["pattern"].get().lower())
-            gain = {k: v.get() for k, v in ui["gain"].items()}
-            cv.delete("all")
-            for i, c in enumerate(cols):
-                rc = rgb.hex_to_rgb(c, gain)
-                cv.create_rectangle(i * w / n, 0, (i + 1) * w / n - (1 if n < 60 else 0), 14,
-                                    fill="#%02x%02x%02x" % (rc.red, rc.green, rc.blue), width=0)
-        self.root.after(500, self._rgb_preview_tick)
-
-    def _color_editor(self, parent, state, allow_empty=False):
-        """Swatches (click to change, + / − to add or remove) and a pattern picker for a colors list."""
-        box = ctk.CTkFrame(parent, fg_color="transparent")
-        box.pack(fill="x", padx=20, pady=(2, 4))
-        sw_row = ctk.CTkFrame(box, fg_color="transparent")
-        sw_row.pack(side="left")
-
-        def redraw():
-            for w in sw_row.winfo_children():
-                w.destroy()
-            if not state["colors"] and allow_empty:
-                ctk.CTkLabel(sw_row, text="same as device", font=font(12), text_color=DIM).pack(side="left", padx=(0, 8))
-            for i, col in enumerate(state["colors"]):
-                b = ctk.CTkButton(sw_row, text="", width=30, height=30, corner_radius=15, border_width=2,
-                                  border_color=BORDER, fg_color=col, hover_color=col)
-                b.configure(command=lambda i=i: pick(i))
-                b.pack(side="left", padx=(0, 6))
-            if len(state["colors"]) < 8:
-                ctk.CTkButton(sw_row, text="+", width=30, height=30, corner_radius=15, font=font(15, "bold"),
-                              fg_color="#1c1c1e", hover_color=ACC_DARK, text_color=ACC,
-                              command=add).pack(side="left", padx=(0, 6))
-            if len(state["colors"]) > (0 if allow_empty else 1):
-                ctk.CTkButton(sw_row, text="−", width=30, height=30, corner_radius=15, font=font(15, "bold"),
-                              fg_color="#1c1c1e", hover_color=ACC_DARK, text_color=DIM,
-                              command=remove).pack(side="left")
-
-        def pick(i):
-            c = colorchooser.askcolor(color=state["colors"][i], title="Color")[1]
-            if c:
-                state["colors"][i] = c
-                redraw()
-
-        def add():
-            c = colorchooser.askcolor(color=state["colors"][-1] if state["colors"] else "#2ee6f2", title="Add a color")[1]
-            if c:
-                state["colors"].append(c)
-                redraw()
-
-        def remove():
-            state["colors"].pop()
-            redraw()
-
-        ctk.CTkSegmentedButton(box, values=["Solid", "Segments", "Gradient", "Alternate"], variable=state["pattern"],
-                               font=font(12), height=30, corner_radius=8, fg_color="#0b0b0c",
-                               selected_color=ACC_DARK, selected_hover_color=ACC_DARK, unselected_color="#0b0b0c",
-                               unselected_hover_color=HOVER, text_color=FG).pack(side="right")
-        redraw()
-
-    def _rgb_device_card(self, d):
-        import rgb
-        saved = self.rgb_data["devices"].get(d["key"], {})
-        c = self.card(self.rgb_area, f"{RGB_TYPES.get(d['type'], d['type'].title())} · {d['leds']} LEDs")
-        ctk.CTkLabel(c, text=d["name"], font=font(15, "bold"), text_color=FG).pack(anchor="w", padx=20)
-        top = ctk.CTkFrame(c, fg_color="transparent")
-        top.pack(fill="x", padx=20, pady=(8, 4))
-        ui = {"mode": tk.StringVar(value=saved.get("mode") or d["active"]),
-              "colors": rgb.colors_of(saved) or ["#2ee6f2"],
-              "pattern": tk.StringVar(value=(saved.get("pattern") or "solid").title()),
-              "speed": tk.IntVar(value=int(saved.get("speed", 50))),
-              "brightness": tk.IntVar(value=int(saved.get("brightness", 100))),
-              "zones": {}, "sizes": {}, "enabled": tk.BooleanVar(value=saved.get("enabled", True) is not False)}
-        ctrl = self.switch(c, "Controlled by this app", ui["enabled"])
-        ctrl.configure(command=lambda k=d["key"]: self._rgb_apply(k))
-        ctrl.pack(anchor="w", padx=20, pady=(6, 0))
-        if d["type"] == "GPU":
-            ctk.CTkLabel(c, text="Some ASUS cards go dark when OpenRGB writes to them — if yours does, turn this off "
-                                 "and the card keeps its own lighting (set it in ASUS GPU Tweak III).",
-                         font=font(11), text_color=DIM, wraplength=620, justify="left").pack(anchor="w", padx=20)
-        ctk.CTkOptionMenu(top, values=d["modes"], variable=ui["mode"], width=180, font=font(13),
-                          fg_color="#0b0b0c", button_color=ACC_DARK, button_hover_color=HOVER,
-                          dropdown_fg_color=CARD, command=lambda _v, k=d["key"]: self._rgb_refresh(k)).pack(side="left")
-        ctk.CTkButton(top, text="Apply", width=90, height=32, corner_radius=10, font=font(13, "bold"), fg_color=ACC,
-                      hover_color="#d4d4d6", text_color="#0b0b0c",
-                      command=lambda k=d["key"]: self._rgb_apply(k)).pack(side="right")
-        self._color_editor(c, ui)
-        g = saved.get("gain") or {}
-        ui["gain"] = {k: tk.IntVar(value=int(g.get(k, 100))) for k in "rgb"}
-        ui["leds"] = d["leds"]
-        ui["preview"] = tk.Canvas(c, height=14, bg=CARD, highlightthickness=0)  # live LED strip
-        ui["preview"].pack(fill="x", padx=20, pady=(6, 2))
-        cal = ctk.CTkFrame(c, fg_color="transparent")
-        cal.pack(fill="x", padx=20, pady=(4, 0))
-        ctk.CTkLabel(cal, text="CALIBRATION", font=font(10, "bold", num=True), text_color=DIM).pack(side="left", padx=(0, 10))
-        for k, col in (("r", "#e5484d"), ("g", "#46a758"), ("b", "#3e63dd")):
-            ctk.CTkLabel(cal, text=k.upper(), font=font(12, "bold"), text_color=col).pack(side="left")
-            ctk.CTkSlider(cal, from_=0, to=100, number_of_steps=20, variable=ui["gain"][k], width=110,
-                          progress_color=col, button_color="#6e6e73", fg_color="#2a2a2d").pack(side="left", padx=(4, 14))
-        ui["sliders"] = ctk.CTkFrame(c, fg_color="transparent", height=4)  # empty CTkFrames default to 200 px
-        ui["sliders"].pack(fill="x", padx=8)
-        if len(d["zones"]) > 1:
-            zc = ctk.CTkFrame(c, fg_color="#0b0b0c", corner_radius=10)
-            zc.pack(fill="x", padx=20, pady=(6, 16))
-            ctk.CTkLabel(zc, text="ZONES — own colors per zone (empty = same as device) · LED count for ARGB headers",
-                         font=font(10, "bold", num=True), text_color=ACC).pack(anchor="w", padx=12, pady=(8, 2))
-            for z in d["zones"]:
-                zs = (saved.get("zones") or {}).get(z["name"]) or {}
-                if isinstance(zs, str):
-                    zs = {"colors": [zs]}
-                head = ctk.CTkFrame(zc, fg_color="transparent")
-                head.pack(fill="x", padx=12, pady=(6, 0))
-                ctk.CTkLabel(head, text=f"{z['name']}", font=font(13, "bold"), text_color=FG).pack(side="left")
-                zstate = {"colors": list(zs.get("colors") or []),
-                          "pattern": tk.StringVar(value=(zs.get("pattern") or ui["pattern"].get()).title())}
-                if "addressable" in z["name"].lower():
-                    nv = tk.StringVar(value=str((saved.get("sizes") or {}).get(z["name"], z["leds"])))
-                    ctk.CTkLabel(head, text="LEDs", font=font(12), text_color=DIM).pack(side="right")
-                    ctk.CTkEntry(head, textvariable=nv, width=60, height=26, font=font(12), fg_color=CARD,
-                                 border_color=BORDER).pack(side="right", padx=6)
-                    ui["sizes"][z["name"]] = nv
-                self._color_editor(zc, zstate, allow_empty=True)
-                ui["zones"][z["name"]] = zstate
-            ctk.CTkFrame(zc, height=6, fg_color="transparent").pack()
-        else:
-            ctk.CTkFrame(c, height=12, fg_color="transparent").pack()
-        self.rgb_cards[d["key"]] = ui
-        self._rgb_refresh(d["key"])
-
-    def _rgb_refresh(self, key):
-        """Show speed / brightness sliders only for what the chosen mode supports."""
-        import rgb
-        ui = self.rgb_cards[key]
-        for w in ui["sliders"].winfo_children():
-            w.destroy()
-        m = self.rgb.mode(key, ui["mode"].get())
-        info = rgb.mode_info(m) if m else {}
-        for name, label in (("speed", "Speed"), ("brightness", "Brightness")):
-            if info.get(name):
-                self.slider_row(ui["sliders"], f"{label} (%)", ui[name], 0, 100, 20)
-
-    def _rgb_cfg(self, key):
-        ui = self.rgb_cards[key]
-        sizes = {z: int(v.get()) for z, v in ui["sizes"].items() if v.get().strip().isdigit()}
-        return {"enabled": ui["enabled"].get(),
-                "mode": ui["mode"].get(), "colors": list(ui["colors"]), "pattern": ui["pattern"].get().lower(),
-                "gain": {k: v.get() for k, v in ui["gain"].items()},
-                "speed": ui["speed"].get(), "brightness": ui["brightness"].get(), "sizes": sizes,
-                "zones": {z: {"colors": list(s["colors"]), "pattern": s["pattern"].get().lower()}
-                          for z, s in ui["zones"].items() if s["colors"]}}
-
-    def _rgb_apply(self, key, cfg=None):
-        import rgb
-        cfg = cfg or self._rgb_cfg(key)
-        try:
-            self.rgb.apply(key, cfg)
-            self.rgb_data["devices"][key] = cfg
-            rgb.save(self.rgb_data)
-            self.flash(f"✓ Lighting applied\n{key.split('#')[0][:28]}")
-        except Exception as e:
-            messagebox.showerror("Lighting", f"{type(e).__name__}: {e}")
-
-    def _rgb_all_do(self, kind):
-        import rgb
-        if kind == "accent":
-            self.rgb_all["colors"][:] = [self.colors.get("accent", "#2ee6f2")]
-            kind = "static"
-        keys = rgb.device_keys(self.rgb.devices)
-        for key, ui in self.rgb_cards.items():
-            if not ui["enabled"].get():
-                continue  # the user handed this device back to its own lighting
-            modes = [m.name for m in self.rgb.devices[keys.index(key)].modes]
-            pick = next((m for m in QUICK_MODES[kind] if m in modes), None)
-            if not pick:
-                continue
-            ui["mode"].set(pick)
-            if kind == "static":
-                ui["colors"][:] = list(self.rgb_all["colors"])
-                ui["pattern"].set(self.rgb_all["pattern"].get())
-                for zs in ui["zones"].values():
-                    zs["colors"].clear()
-            self._rgb_refresh(key)
-            self._rgb_apply(key)
-        self.flash(f"✓ {kind.title()} on all devices")
-
     # ── orientation ─────────────────────────────────────────────────
     @staticmethod
     def current_orientation():
@@ -824,7 +604,7 @@ class Settings:
         if url and updater.is_newer(tag):
             self.update_info = (tag, url)
             self.root.after(0, lambda: self.update_btn.configure(text=f"Update to {tag}", fg_color=ACC,
-                                                                   text_color="#0b0b0c", hover_color="#d4d4d6"))
+                                                                   text_color=BASE, hover_color=ACC_HOVER))
 
     def check_update(self):
         self.flash("Checking for updates…")

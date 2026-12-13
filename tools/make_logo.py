@@ -1,6 +1,6 @@
-"""Draws the Duce logo (angular "D" with a ROG-style slash, cyan glow) -> dash/duce.ico + dash/duce.png.
+"""Draws the Duce logo (rounded "D" monogram, violet gradient + glow, white slash) -> dash/duce.ico + dash/duce.png.
 
-Re-run after changing colors/shape: python tools/make_logo.py
+Colors follow the app's violet palette. Re-run after changing colors/shape: python tools/make_logo.py
 """
 import os
 
@@ -8,45 +8,50 @@ from PIL import Image, ImageDraw, ImageFilter
 
 OUT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "dash")
 S = 1024  # draw big, downscale for crisp small icons
-BG, CARD, ACC, WHITE = (3, 7, 10, 255), (7, 16, 21, 255), (46, 230, 242, 255), (234, 252, 255, 255)
+CARD, EDGE, ACC, LIGHT, WHITE = (12, 8, 18, 255), (51, 32, 75, 255), (180, 107, 255), (233, 214, 255), (234, 252, 255, 255)
 
 
-def chamfer_rect(box, c):
-    x0, y0, x1, y1 = box
-    return [(x0 + c, y0), (x1, y0), (x1, y1 - c), (x1 - c, y1), (x0, y1), (x0, y0 + c)]
+def d_mask(outer, inner):
+    """A rounded D: straight left side, half circle on the right; inner hole cut out."""
+    m = Image.new("L", (S, S), 0)
+    d = ImageDraw.Draw(m)
+    for (x0, y0, x1, y1), v in ((outer, 255), (inner, 0)):
+        rx = (x1 - x0) * 45 // 100  # right side is a half ellipse; the left stays straight
+        d.rectangle((x0, y0, x1 - rx, y1), fill=v)
+        d.ellipse((x1 - 2 * rx, y0, x1, y1), fill=v)
+    return m
 
 
-def d_shape(box, cut):
-    """Angular D: flat left side, two bevels on the right."""
-    x0, y0, x1, y1 = box
-    return [(x0, y0), (x1 - cut, y0), (x1, y0 + cut), (x1, y1 - cut), (x1 - cut, y1), (x0, y1)]
+def gradient():
+    """Violet at the top fading to a light lilac at the bottom."""
+    g = Image.new("RGBA", (S, S))
+    px = g.load()
+    for y in range(S):
+        t = y / (S - 1)
+        c = tuple(round(a + (b - a) * t) for a, b in zip(ACC, LIGHT))
+        for x in range(S):
+            px[x, y] = c + (255,)
+    return g
 
 
 def draw():
     img = Image.new("RGBA", (S, S), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    badge = chamfer_rect((40, 40, S - 40, S - 40), 170)
-    d.polygon(badge, fill=CARD)
-    d.line(badge + [badge[0]], fill=(18, 67, 75, 255), width=14)
+    d.rounded_rectangle((40, 40, S - 40, S - 40), radius=210, fill=CARD, outline=EDGE, width=16)
 
-    # glowing D outline on its own layer
-    glow = Image.new("RGBA", (S, S), (0, 0, 0, 0))
-    g = ImageDraw.Draw(glow)
-    outer = d_shape((250, 230, 790, 794), 190)
-    inner = d_shape((362, 342, 678, 682), 110)
-    g.polygon(outer, fill=ACC)
-    g.polygon(inner, fill=(0, 0, 0, 0))
-    # ROG-style diagonal slash cutting through the letter
-    g.polygon([(150, 700), (215, 700), (880, 250), (815, 250)], fill=(0, 0, 0, 0))
-    halo = glow.filter(ImageFilter.GaussianBlur(38))
-    img = Image.alpha_composite(img, halo)
+    mask = d_mask((292, 252, 772, 772), (414, 374, 650, 650))
+    cut = ImageDraw.Draw(mask)
+    cut.polygon([(200, 735), (282, 735), (860, 275), (778, 275)], fill=0)  # diagonal slash through the D
+    letter = gradient()
+    letter.putalpha(mask)
+    glow = Image.new("RGBA", (S, S), ACC + (255,))
+    glow.putalpha(mask.filter(ImageFilter.GaussianBlur(42)).point(lambda v: v * 3 // 4))
     img = Image.alpha_composite(img, glow)
+    img = Image.alpha_composite(img, letter)
 
-    # white accent shard in the slash + corner ticks, like the dashboard cards
     d = ImageDraw.Draw(img)
-    d.polygon([(205, 690), (232, 690), (860, 268), (833, 268)], fill=WHITE)
-    for pts in ([(40, 380), (40, 210), (210, 40), (380, 40)], [(S - 40, S - 380), (S - 40, S - 210), (S - 210, S - 40), (S - 380, S - 40)]):
-        d.line(pts, fill=ACC, width=22, joint="curve")
+    d.polygon([(262, 722), (292, 722), (842, 285), (812, 285)], fill=WHITE)  # bright shard in the slash
+    d.ellipse((712, 168, 772, 228), fill=ACC + (255,))  # small accent dot
     return img
 
 
